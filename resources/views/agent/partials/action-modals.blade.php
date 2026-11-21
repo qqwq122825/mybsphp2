@@ -1,8 +1,8 @@
 @if($deleteCard ?? null)
     <div class="agent-modal" data-agent-delete-modal>
         <div class="agent-modal-card" role="dialog" aria-modal="true" aria-labelledby="agent-delete-title">
-            <h2 id="agent-delete-title">确认删除</h2>
-            <p>删除后用户无法继续登录，并将退回制卡金额 {{ $deleteCard['refund'] }} 元。</p>
+            <h2 id="agent-delete-title">确认删除并退款</h2>
+            <p>仅限未激活或激活未满24小时且仍有效的自购卡。删除后立即停用并注销现有登录，将退回实际购卡金额 {{ $deleteCard['refund'] }} 元。</p>
             <ul>
                 <li><code>{{ $deleteCard['code'] }}</code> · {{ $deleteCard['application'] }} · {{ $deleteCard['type'] }}</li>
             </ul>

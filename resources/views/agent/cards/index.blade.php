@@ -27,18 +27,22 @@
                 @php
                     $activated = $card->activated_at !== null || in_array($card->status, ['active', 'expired', 'consumed'], true);
                     $expiresAt = $activated ? $card->effectiveExpiresAt($listTime) : null;
+                    $adminFrozenWithTime = $activated && $card->user_status === 'frozen'
+                        && $card->user_frozen_at !== null
+                        && $card->timerRemainingSeconds(\Carbon\CarbonImmutable::instance($card->user_frozen_at)) > 0;
                     $isExpired = $card->status === 'expired' || $expiresAt?->lte($listTime);
                     $timerPaused = $activated && ! $isExpired && $expiresAt !== null && $card->isTimerPaused($listTime);
                     [$expiryLabel, $expiryStyle] = match (true) {
                         ! $activated => ['未激活', 'issued'],
+                        $adminFrozenWithTime => ['冻结中', 'frozen'],
                         $isExpired => ['已到期', 'expired'],
                         $expiresAt === null => ['无到期时间', 'issued'],
                         default => ['未到期', 'active'],
                     };
                 @endphp
-                <td>{{ $card->card_is_frozen ? '冻结' : '正常' }}</td>
+                <td>{{ $card->card_is_frozen || $card->user_status === 'frozen' ? '冻结' : '正常' }}</td>
                 <td><span class="status-tag {{ $activated ? 'status-active' : 'status-issued' }}">{{ $activated ? '已激活' : '未激活' }}</span></td>
-                <td>{{ $timerPaused ? '恢复计时后确定' : ($expiresAt?->format('Y-m-d H:i:s') ?? '—') }}</td>
+                <td>{{ $adminFrozenWithTime ? '解冻后顺延' : ($timerPaused ? '恢复计时后确定' : ($expiresAt?->format('Y-m-d H:i:s') ?? '—')) }}</td>
                 <td><span class="status-tag status-{{ $expiryStyle }}">{{ $expiryLabel }}</span></td>
                 <td class="agent-row-actions">@include('agent.partials.card-row-actions', ['card' => $card, 'agent' => $agent, 'renewal' => ($renewable ?? collect())->get($card->getKey()), 'purchased' => in_array((int) $card->batch_id, $purchasedBatchIds ?? [(int) $card->batch_id], true)])</td>
             </tr>

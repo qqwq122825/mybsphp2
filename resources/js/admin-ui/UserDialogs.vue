@@ -3,7 +3,7 @@ import { computed, nextTick, ref } from 'vue';
 import { ElAlert, ElButton, ElDatePicker, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElOption, ElSelect, ElTag } from 'element-plus';
 import FormFields from './FormFields.vue';
 import { submitForm } from './forms';
-import { userBulkFields, userDetailModel } from './read-users';
+import { userBulkFields, userDetailModel, userFreezeFields, frozenTimeLabel } from './read-users';
 
 const props = defineProps({ page: Object, selected: Array, preview: Boolean });
 const detail = ref(null);
@@ -18,6 +18,7 @@ const busy = ref(false);
 const needsValue = computed(() => ['add_time', 'subtract_time', 'set_expiry', 'bind_feature'].includes(bulkModel.value.action));
 const timeAction = computed(() => ['add_time', 'subtract_time'].includes(bulkModel.value.action));
 const quickDays = [1, 3, 7, 30];
+const frozen = computed(() => !!detail.value?.freezeAction && detail.value.freezeLocked === '1');
 // 快速加时：从当前到期时间往后加；为空或已到期则从现在算。只改表单值，点确认保存后才提交。
 function addDays(days) {
     const current = model.value.expires_at ? new Date(model.value.expires_at) : null;
@@ -43,6 +44,18 @@ async function saveDetail() {
     busy.value = false;
     if (done) detailVisible.value = false;
 }
+async function freezeDetail() {
+    if (busy.value || detail.value?.freezeEnabled !== '1') return;
+    const action = frozen.value ? 'unfreeze' : 'freeze';
+    busy.value = true;
+    try {
+        const done = await submitForm({ action: detail.value.freezeAction, method: 'post' }, userFreezeFields(props.page.detail.fields, action), {
+            preview: props.preview, tone: 'warning',
+            confirm: frozen.value ? '确认解冻？冻结期间的时间会自动补回，不重复补时。' : '确认冻结并保留剩余时长？现有登录会注销，解冻后继续使用剩余时间。此操作不保存弹窗中未提交的修改。',
+        });
+        if (done) detailVisible.value = false;
+    } finally { busy.value = false; }
+}
 async function saveBulk() {
     if (busy.value || !props.selected.length || !await bulkForm.value.validate().catch(() => false)) return;
     busy.value = true;
@@ -57,13 +70,14 @@ defineExpose({ openDetail, openBulk });
 <template>
     <el-dialog v-model="detailVisible" title="用户详情" width="min(760px, calc(100vw - 32px))" append-to-body :close-on-click-modal="false" class="ep-admin-dialog ep-user-detail" destroy-on-close>
         <div v-if="detail" class="ep-user-title">{{ detail.title }}</div>
-        <el-form ref="detailForm" :model="model" label-position="top" @submit.prevent.stop="saveDetail"><div class="ep-config-grid"><form-fields :fields="page.detail.inputs" :model="model" :errors="errors" /></div></el-form>
+        <el-alert v-if="detail?.freezeAction" :type="frozen ? 'warning' : 'info'" :closable="false" show-icon :title="frozen ? '已冻结 · 剩余时长已保留' : '冻结会保留剩余时长'" :description="frozen ? `剩余 ${frozenTimeLabel(detail.freezeRemaining)}；冻结起点 ${detail.freezeAt || '待核对'}。解冻时自动顺延到期时间，解冻后再编辑资料。` : '冻结后停止登录，解冻时补回冻结期间时长；不扣余额、不改归属。'" style="margin:16px 0" />
+        <el-form ref="detailForm" :disabled="busy || frozen" :model="model" label-position="top" @submit.prevent.stop="saveDetail"><div class="ep-config-grid"><form-fields :fields="page.detail.inputs" :model="model" :errors="errors" /></div></el-form>
         <div class="ep-quick-time">
             <span>快速加时</span>
-            <el-button v-for="days in quickDays" :key="days" size="small" @click="addDays(days)">+{{ days }} 天</el-button>
+            <el-button v-for="days in quickDays" :key="days" size="small" :disabled="busy || frozen" @click="addDays(days)">+{{ days }} 天</el-button>
             <small>从当前到期时间往后加（已到期则从现在算），点确认保存后生效</small>
         </div>
-        <template #footer><el-button @click="detailVisible = false">取消</el-button><el-button type="primary" :loading="busy" @click="saveDetail">确认保存</el-button></template>
+        <template #footer><el-button v-if="detail?.freezeAction" :type="frozen ? 'success' : 'warning'" :disabled="detail.freezeEnabled !== '1'" :loading="busy" @click="freezeDetail">{{ frozen ? '解冻并恢复使用' : '冻结并保留时长' }}</el-button><el-button :disabled="busy" @click="detailVisible = false">取消</el-button><el-button type="primary" :disabled="frozen" :loading="busy" @click="saveDetail">确认保存</el-button></template>
     </el-dialog>
     <el-dialog v-model="bulkVisible" title="软件用户批量维护" width="min(560px, calc(100vw - 32px))" append-to-body :close-on-click-modal="false" class="ep-admin-dialog">
         <el-alert :title="`已选择 ${selected.length} 个用户`" description="仅处理当前勾选的用户。批量维护前请备份相关数据。" type="warning" :closable="false" show-icon />

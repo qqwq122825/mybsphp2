@@ -1,14 +1,16 @@
 @php
     $used = $card->activated_at !== null || in_array($card->status, ['active', 'expired', 'consumed'], true);
-    $revoked = $card->status === 'revoked';
+    $revoked = in_array($card->status, ['revoked', 'consumed'], true) || $card->revoked_at !== null || $card->user_status === 'revoked';
     $locked = $card->card_is_frozen || $card->user_status === 'frozen';
+    $canFreeze = ! $used || $locked
+        || ($card->status === 'active' && $card->expires_at !== null && $card->timerRemainingSeconds() > 0);
 @endphp
 @if(! $revoked)
-    @if(! $used)
+    @if($canFreeze)
         <form method="post" action="{{ route('agent.cards.action', $card) }}">
             @csrf
             <input type="hidden" name="action" value="{{ $locked ? 'unfreeze' : 'freeze' }}">
-            <button type="submit">{{ $locked ? '解冻' : '冻结' }}</button>
+            <button type="submit" @if($used) onclick="return confirm('{{ $locked ? '确认解冻？冻结期间的时长会自动补回。' : '确认冻结？现有登录将失效，解冻时补回冻结期间的时长。' }}')" @endif>{{ $locked ? '解冻' : '冻结' }}</button>
         </form>
     @endif
     @if(! empty($renewal))
@@ -32,7 +34,7 @@
         <form method="post" action="{{ route('agent.cards.action', $card) }}">
             @csrf
             <input type="hidden" name="action" value="delete_card">
-            <button type="submit" class="is-danger">删除</button>
+            <button type="submit" class="is-danger" title="未激活或激活未满24小时、仍有效的自购卡可退回实际购卡金额">删卡退款</button>
         </form>
     @endif
     @if($used)

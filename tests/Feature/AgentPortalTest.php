@@ -208,7 +208,7 @@ class AgentPortalTest extends TestCase
             ->assertOk()
             ->assertSee((string) $ownedCards->first()->code_ciphertext)
             ->assertSee('冻结')
-            ->assertSee('删除')
+            ->assertSee('删卡退款')
             ->assertDontSee('value="unbind"', false)
             ->assertDontSee((string) $ownedCards->last()->code_ciphertext);
 
@@ -263,7 +263,7 @@ class AgentPortalTest extends TestCase
         $this->assertTrue($ownedCards->last()->fresh()->card_is_frozen);
 
         $expiresAt = now()->addDays(30)->startOfSecond();
-        $card->forceFill([
+        $card->refresh()->forceFill([
             'status' => 'active',
             'user_status' => 'active',
             'activated_at' => now(),
@@ -271,17 +271,27 @@ class AgentPortalTest extends TestCase
             'card_is_frozen' => false,
         ])->save();
         $queryUrl = '/agent/cards?keyword='.urlencode((string) $card->code_ciphertext);
+        $this->freezeTime();
         $this->get($queryUrl)
             ->assertOk()
-            ->assertSee('删除')
+            ->assertSee('删卡退款')
             ->assertSee('解绑')
             ->assertSee('已激活')
             ->assertSee('status-active')
-            ->assertDontSee('value="freeze"', false);
+            ->assertSee('value="freeze"', false);
         $this->from($queryUrl)->post('/agent/cards/'.$card->getKey().'/action', ['action' => 'freeze'])
             ->assertRedirect($queryUrl)
-            ->assertSessionHasErrors('action');
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success');
+        $this->assertSame('frozen', $card->fresh()->user_status);
+        $this->assertTrue($card->fresh()->card_is_frozen);
+        $this->get($queryUrl)->assertOk()->assertSee('value="unfreeze"', false);
+        $this->from($queryUrl)->post('/agent/cards/'.$card->getKey().'/action', ['action' => 'unfreeze'])
+            ->assertRedirect($queryUrl)
+            ->assertSessionHasNoErrors();
         $this->assertSame('active', $card->fresh()->user_status);
+        $this->assertFalse($card->fresh()->card_is_frozen);
+        $this->travelBack();
 
         $card->forceFill(['bound_device_ciphertext' => 'DEVICE-AGENT-001', 'bound_device_mask' => 'DEV***'])->save();
         $this->from($queryUrl)->post('/agent/cards/'.$card->getKey().'/action', ['action' => 'unbind'])

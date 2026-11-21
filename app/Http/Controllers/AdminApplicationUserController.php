@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Cards\CardCredentialHasher;
+use App\Cards\CardUserFreezeService;
 use App\Install\InstallationManager;
 use App\Models\Administrator;
 use App\Models\Application;
@@ -82,14 +83,17 @@ final class AdminApplicationUserController extends Controller
         ]);
 
         if ($application->mode === 'card_login') {
-            $users = $application->cards()->whereNotNull('activated_at')->whereKey($validated['user_ids'])->get();
-            foreach ($users as $card) {
-                match ($validated['action']) {
-                    'freeze' => $card->forceFill(['user_status' => 'frozen', 'user_frozen_at' => now()])->save(),
-                    'unfreeze' => $card->forceFill(['user_status' => 'active', 'user_frozen_at' => null])->save(),
-                    'delete' => $card->forceFill(['user_status' => 'revoked'])->save(),
-                };
-            }
+            DB::transaction(function () use ($application, $validated, $request): void {
+                $users = $application->cards()->whereNotNull('activated_at')
+                    ->whereKey($validated['user_ids'])->orderBy('id')->lockForUpdate()->get();
+                foreach ($users as $card) {
+                    if (in_array($validated['action'], ['freeze', 'unfreeze'], true)) {
+                        app(CardUserFreezeService::class)->apply($card, $validated['action'], $request);
+                    } else {
+                        $card->forceFill(['user_status' => 'revoked'])->save();
+                    }
+                }
+            }, 3);
         } else {
             $accounts = $application->accounts()->whereKey($validated['user_ids'])->get();
             foreach ($accounts as $account) {
@@ -102,8 +106,8 @@ final class AdminApplicationUserController extends Controller
         }
 
         return back()->with('success', match ($validated['action']) {
-            'freeze' => '所选软件用户已冻结，后续登录将被拦截。',
-            'unfreeze' => '所选软件用户已解冻。',
+            'freeze' => '所选软件用户已冻结；卡串剩余时长已保留，现有登录已注销。',
+            'unfreeze' => '所选软件用户已解冻；卡串冻结期间的时长已补回。',
             'delete' => '所选软件用户已删除。',
         });
     }
@@ -172,9 +176,14 @@ final class AdminApplicationUserController extends Controller
             ? $this->boundedInteger($value, 1, 315360000, '时间秒数') : 0;
         $expiry = $action === 'set_expiry' ? $this->dateValue($value) : null;
 
-        DB::transaction(function () use ($query, $isCard, $action, $value, $seconds, $expiry): void {
-            $query->orderBy('id')->chunkById(500, function ($users) use ($isCard, $action, $value, $seconds, $expiry): void {
+        DB::transaction(function () use ($query, $isCard, $action, $value, $seconds, $expiry, $request): void {
+            $query->orderBy('id')->chunkById(500, function ($users) use ($isCard, $action, $value, $seconds, $expiry, $request): void {
                 foreach ($users as $user) {
+                    if ($isCard && in_array($action, ['freeze', 'unfreeze'], true)) {
+                        app(CardUserFreezeService::class)->apply($user, $action, $request);
+
+                        continue;
+                    }
                     if ($isCard && in_array($action, ['add_time', 'subtract_time', 'set_expiry'], true)) {
                         $user->rebaseTimerPause();
                     }
@@ -242,6 +251,15 @@ final class AdminApplicationUserController extends Controller
         } catch (\Throwable) {
             throw ValidationException::withMessages(['action_value' => '时间需填写日期时间或 Unix 时间戳。']);
         }
+    }
+
+    public function freezeCard(Request $request, string $adminPath, Application $application, Card $card): RedirectResponse
+    {
+        abort_unless($application->mode === 'card_login' && $card->application_id === $application->getKey() && $card->activated_at, 404);
+        $validated = $request->validate(['action' => ['required', Rule::in(['freeze', 'unfreeze'])]]);
+        $message = app(CardUserFreezeService::class)->apply($card, $validated['action'], $request);
+
+        return back()->with('success', $message);
     }
 
     public function updateCard(Request $request, string $adminPath, Application $application, Card $card): RedirectResponse

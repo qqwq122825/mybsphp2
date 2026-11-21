@@ -63,6 +63,13 @@
                                 $accountLimit = $card->account_concurrency_limit ?: $card->cardType->account_concurrency_limit;
                                 $machineLimit = $card->machine_concurrency_limit ?: $card->cardType->machine_concurrency_limit;
                                 $cardExpiry = $card->effectiveExpiresAt($listTime);
+                                $freezeLocked = $card->user_status === 'frozen' || $card->card_is_frozen;
+                                $freezeAnchor = $card->user_status === 'frozen' && $card->user_frozen_at
+                                    ? $card->user_frozen_at : $listTime;
+                                $freezeRemaining = $card->timerRemainingSeconds($freezeAnchor);
+                                $freezeEligible = ! in_array($card->status, ['revoked', 'consumed'], true)
+                                    && $card->revoked_at === null && $card->user_status !== 'revoked'
+                                    && ($freezeLocked || ($card->status === 'active' && $freezeRemaining > 0));
                             @endphp
                             <tr>
                                 <td class="bsphp-user-select-column"><input type="checkbox" name="user_ids[]" value="{{ $card->id }}" data-card-select></td>
@@ -78,11 +85,14 @@
                                         永久
                                     @endif
                                 </td>
-                                <td class="bsphp-user-validity-column"><strong>{{ $formatRemainingValidity($cardExpiry) }}</strong></td>
+                                <td class="bsphp-user-validity-column"><strong>{{ $formatRemainingValidity($card->user_status === 'frozen' ? $listTime->addSeconds($freezeRemaining) : $cardExpiry) }}{{ $card->user_status === 'frozen' ? '（冻结保时）' : '' }}</strong></td>
                                 <td class="bsphp-user-last-online-column" title="{{ $card->last_online_at?->format('Y-m-d H:i:s') }}">{{ $card->last_online_at?->diffForHumans() ?? '—' }}</td>
                                 <td class="bsphp-binding-value bsphp-user-truncate" title="{{ $card->bound_device_ciphertext ?: '' }}">{{ $card->bound_device_ciphertext ?: '—' }}</td>
                                 <td class="bsphp-user-note-column bsphp-user-truncate" title="{{ $card->user_note ?: '' }}">{{ $card->user_note ?: '—' }}</td>
                                 <td class="bsphp-user-action-column"><button class="bsphp-detail-button" type="button" data-user-detail
+                                    data-freeze-action="{{ route('admin.applications.card-users.freeze', ['adminPath' => $adminPath, 'application' => $application, 'card' => $card]) }}"
+                                    data-freeze-locked="{{ $freezeLocked ? '1' : '0' }}" data-freeze-enabled="{{ $freezeEligible ? '1' : '0' }}"
+                                    data-freeze-remaining="{{ $freezeRemaining }}" data-freeze-at="{{ $card->user_frozen_at?->format('Y-m-d H:i:s') }}"
                                     data-title="卡号 {{ $card->code_ciphertext }}"
                                     data-action="{{ route('admin.applications.card-users.update', ['adminPath' => $adminPath, 'application' => $application, 'card' => $card]) }}"
                                     data-expires="{{ $cardExpiry?->format('Y-m-d\TH:i:s') }}"

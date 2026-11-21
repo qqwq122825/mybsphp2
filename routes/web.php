@@ -227,6 +227,9 @@ Route::prefix('{adminPath}')
             Route::post('/quick-operations/action', [AdminQuickOperationController::class, 'action'])
                 ->middleware('can:'.AdminPermission::AppAccountsManage->value)
                 ->name('admin.quick-operations.action');
+            Route::post('/applications/{application}/card-users/{card}/freeze', [AdminApplicationUserController::class, 'freezeCard'])
+                ->middleware('can:'.AdminPermission::AppAccountsManage->value)
+                ->name('admin.applications.card-users.freeze');
             Route::put('/applications/{application}/card-users/{card}', [AdminApplicationUserController::class, 'updateCard'])
                 ->middleware('can:'.AdminPermission::AppAccountsManage->value)
                 ->name('admin.applications.card-users.update');

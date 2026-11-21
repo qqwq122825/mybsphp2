@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { deleteSubmission, formSubmission, formValues, readSoftwareForm, readSoftwareList } from '../../resources/js/admin-ui/read-software.js';
 import { readAdminList } from '../../resources/js/admin-ui/read-list.js';
-import { userBulkFields, userDetailModel } from '../../resources/js/admin-ui/read-users.js';
+import { userBulkFields, userDetailModel, userFreezeFields, frozenTimeLabel } from '../../resources/js/admin-ui/read-users.js';
 
 const dom = html => new JSDOM(html, { url: 'http://localhost/admin/applications' }).window.document;
 
@@ -91,4 +91,22 @@ test('bulk maintenance sends the chosen row IDs once and preserves the applicati
 test('software users empty tables do not become selectable phantom records', () => {
     const root = dom('<main><section class="bsphp-user-panel"><h2>用户管理</h2><table><thead><tr><th>用户名</th></tr></thead><tbody><tr><td class="bsphp-table-empty">无数据</td></tr></tbody></table></section></main>').querySelector('main');
     assert.deepEqual(readAdminList(root).rows, []);
+});
+
+
+test('details freeze submits only csrf and explicit action, never stale edited expiry or PUT override', () => {
+    const fields = [['_token', 'csrf'], ['_method', 'PUT'], ['expires_at', '2099-01-01'], ['bound_device', 'draft']];
+    assert.deepEqual(userFreezeFields(fields, 'freeze'), [['_token', 'csrf'], ['action', 'freeze']]);
+    assert.deepEqual(userFreezeFields(fields, 'unfreeze'), [['_token', 'csrf'], ['action', 'unfreeze']]);
+    assert.equal(frozenTimeLabel(505206), '5天 20小时 20分 6秒');
+    assert.equal(frozenTimeLabel(-1), '0天 0小时 0分 0秒');
+});
+
+test('user details carry the scoped freeze endpoint and frozen budget independently of edit data', () => {
+    const root = dom(`<main><section class="bsphp-user-panel"><h2>用户</h2><table><thead><tr><th class="bsphp-user-action-column">操作</th></tr></thead><tbody><tr><td><button data-user-detail data-action="/admin/applications/app/card-users/763" data-freeze-action="/admin/applications/app/card-users/763/freeze" data-freeze-locked="1" data-freeze-enabled="1" data-freeze-remaining="505206" data-freeze-at="2026-11-18 00:48:14">详情</button></td></tr></tbody></table></section></main>`).querySelector('main');
+    const detail = readAdminList(root).rows[0].cells[0].content[0].action.userDetail;
+    assert.equal(detail.freezeAction, '/admin/applications/app/card-users/763/freeze');
+    assert.equal(detail.freezeLocked, '1');
+    assert.equal(detail.freezeRemaining, '505206');
+    assert.equal(detail.freezeAt, '2026-11-18 00:48:14');
 });

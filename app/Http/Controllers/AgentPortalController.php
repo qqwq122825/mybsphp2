@@ -207,12 +207,21 @@ final class AgentPortalController extends Controller
             return back();
         }
 
-        if ($validated['action'] === 'freeze' && $this->cardIsActivated($card)) {
-            $message = $card->agentDeleteEligible()
-                ? '已激活卡密不能冻结，可在激活 1 天内删除并退回制卡金额。'
-                : '已激活卡密不能冻结，且已超过可删除退款时限。';
+        if (in_array($validated['action'], ['freeze', 'unfreeze'], true)) {
+            $message = DB::transaction(function () use ($agent, $card, $request, $validated): string {
+                $locked = $this->ownedCardsQuery($agent)->with(['application', 'cardType'])
+                    ->lockForUpdate()->findOrFail($card->getKey());
+                if (in_array($locked->status, ['revoked', 'consumed'], true)
+                    || $locked->revoked_at !== null || $locked->user_status === 'revoked') {
+                    throw ValidationException::withMessages(['action' => '已删除或已使用完的卡密不支持冻结、解冻。']);
+                }
 
-            return back()->withErrors(['action' => $message]);
+                return $validated['action'] === 'freeze'
+                    ? $this->freezeOwnedCard($locked, $request)
+                    : $this->unfreezeOwnedCard($locked, $request);
+            }, 3);
+
+            return back()->with('success', $message);
         }
 
         if ($validated['action'] === 'delete_card' && ! $this->purchasedByAgent($agent, $card)) {
@@ -225,6 +234,9 @@ final class AgentPortalController extends Controller
 
         if ($validated['action'] === 'delete_card' && ! $request->boolean('confirmed')) {
             $refundCents = $this->agentCardRefundCents($agent, $card);
+            if ($refundCents <= 0) {
+                return back()->withErrors(['action' => '未找到可退款的实际购卡扣款，请联系管理员核对。']);
+            }
 
             return back()->with('agent_delete_card', [
                 'id' => $card->getKey(),
@@ -247,8 +259,6 @@ final class AgentPortalController extends Controller
         }
 
         $message = match ($validated['action']) {
-            'freeze' => $this->sealUnusedCard($card, $request),
-            'unfreeze' => $this->unfreezeOwnedCard($card, $request),
             'delete_card' => $this->deleteOwnedCard($card, $request),
             'unbind' => $this->unbindOwnedCard($card, $request, $request->boolean('deduct_time')),
         };
@@ -553,9 +563,9 @@ final class AgentPortalController extends Controller
         $agentId = $this->agent()->getKey();
 
         return DB::transaction(function () use ($card, $request, $agentId): string {
-            $lockedCard = Card::query()->lockForUpdate()->findOrFail($card->getKey());
-            $lockedCard->loadMissing(['batch', 'cardType']);
             $agent = Administrator::query()->lockForUpdate()->findOrFail($agentId);
+            $lockedCard = $this->ownedCardsQuery($agent)->lockForUpdate()->findOrFail($card->getKey());
+            $lockedCard->loadMissing(['batch', 'cardType']);
             if ($lockedCard->status === 'revoked') {
                 return $lockedCard->code_ciphertext.'：卡密原本已删除';
             }
@@ -567,6 +577,9 @@ final class AgentPortalController extends Controller
             }
 
             $refundCents = $this->agentCardRefundCents($agent, $lockedCard);
+            if ($refundCents <= 0) {
+                throw ValidationException::withMessages(['action' => '未找到可退款的实际购卡扣款，请联系管理员核对。']);
+            }
             $alreadyRefunded = AgentTransaction::query()
                 ->where('agent_id', $agent->getKey())
                 ->where('type', 'card_refund')
@@ -634,10 +647,8 @@ final class AgentPortalController extends Controller
         if ($purchase instanceof AgentTransaction) {
             return max(0, (int) ($purchase->metadata['unit_price_cents'] ?? 0));
         }
-        if ($card->cardType) {
-            return $this->agentUnitPrice($agent, $card->cardType);
-        }
 
+        // Never invent a refund from today's price without an original debit.
         return 0;
     }
 
@@ -651,11 +662,14 @@ final class AgentPortalController extends Controller
             return '已使用完或已到期的卡密不能删除退款。';
         }
 
-        return '已激活超过 1 天的卡密不能删除退款。';
+        return '仅支持未激活或激活未满 24 小时且仍有效的自购卡退款。';
     }
 
-    private function sealUnusedCard(Card $card, Request $request): string
+    private function freezeOwnedCard(Card $card, Request $request): string
     {
+        if ($this->cardIsActivated($card)) {
+            return $this->freezeActivatedCard($card, $request);
+        }
         if ($card->card_is_frozen) {
             app(CardOperationLogger::class)->record($card, $card, 'unchanged');
 
@@ -673,9 +687,72 @@ final class AgentPortalController extends Controller
         return $card->code_ciphertext.'：未激活卡密已封卡';
     }
 
+    private function freezeActivatedCard(Card $card, Request $request): string
+    {
+        $at = CarbonImmutable::now()->startOfSecond();
+        if ($card->user_status === 'frozen' && $card->card_is_frozen) {
+            $this->closeCardSessions($card);
+            app(CardOperationLogger::class)->record($card, $card, 'unchanged');
+
+            return $card->code_ciphertext.'：用户原本已冻结，冻结起点未重置';
+        }
+        if ($card->user_status !== 'frozen'
+            && ($card->status !== 'active' || $card->application?->status !== 'active'
+                || $card->expires_at === null || $card->timerRemainingSeconds($at) <= 0)) {
+            throw ValidationException::withMessages(['action' => '请先续费有效的卡密，再冻结使用时间。']);
+        }
+
+        $card->forceFill([
+            'card_is_frozen' => true,
+            'frozen_at' => $card->card_is_frozen ? ($card->frozen_at ?? $at) : $at,
+            'user_status' => 'frozen',
+            'user_frozen_at' => $card->user_status === 'frozen' ? ($card->user_frozen_at ?? $at) : $at,
+        ])->save();
+        $this->closeCardSessions($card);
+        $this->audit->record(new AuditEvent(
+            action: 'agent.user_freeze',
+            targetType: 'card',
+            targetId: (string) $card->public_id,
+            applicationId: (int) $card->application_id,
+            after: [
+                'expires_at' => $card->expires_at?->toIso8601String(),
+                'frozen_at' => $card->user_frozen_at?->toIso8601String(),
+                'remaining_seconds' => $card->timerRemainingSeconds($at),
+            ],
+            actorRole: 'agent',
+        ), $request);
+
+        return $card->code_ciphertext.'：用户已冻结，现有登录已注销，解冻时补回冻结期间时长';
+    }
+
     private function unfreezeOwnedCard(Card $card, Request $request): string
     {
         $changed = false;
+        $creditedSeconds = 0;
+        $at = CarbonImmutable::now()->startOfSecond();
+        // Only software-user freeze stops an activated user's authorization.
+        // A used card's card-only seal must not create a free time grant.
+        if ($this->cardIsActivated($card) && $card->user_status === 'frozen'
+            && $card->user_frozen_at !== null && $card->expires_at !== null) {
+            $frozenAt = CarbonImmutable::instance($card->user_frozen_at);
+            $elapsed = max(0, $at->getTimestamp() - $frozenAt->getTimestamp());
+            // A timer's own pause already credits the overlapping interval.
+            // Keep that pause and its original deadline; credit only the part
+            // not covered by it, including time after a finite pause deadline.
+            $timerCredit = max(0,
+                ($card->effectiveExpiresAt($at)?->getTimestamp() ?? 0)
+                - ($card->effectiveExpiresAt($frozenAt)?->getTimestamp() ?? 0),
+            );
+            $creditedSeconds = max(0, $elapsed - $timerCredit);
+            $expiry = $card->expires_at->addSeconds($creditedSeconds);
+            if ($expiry->year > 9999) {
+                throw ValidationException::withMessages(['action' => '解冻后的到期时间超出允许范围。']);
+            }
+            $card->forceFill(['expires_at' => $expiry]);
+            if ($card->status === 'expired' && $card->effectiveExpiresAt($at)?->gt($at)) {
+                $card->forceFill(['status' => 'active']);
+            }
+        }
         if ($card->card_is_frozen) {
             $card->forceFill(['card_is_frozen' => false, 'frozen_at' => null]);
             $changed = true;
@@ -695,12 +772,15 @@ final class AgentPortalController extends Controller
             targetType: 'card',
             targetId: (string) $card->public_id,
             applicationId: (int) $card->application_id,
-            after: ['expires_at' => $card->expires_at?->toIso8601String()],
+            after: [
+                'expires_at' => $card->expires_at?->toIso8601String(),
+                'freeze_credited_seconds' => $creditedSeconds,
+            ],
             actorRole: 'agent',
         ), $request);
 
         return $this->cardIsActivated($card)
-            ? $card->code_ciphertext.'：用户已解冻，到期时间保持不变'
+            ? $card->code_ciphertext.'：用户已解冻，已补回冻结期间时长'
             : $card->code_ciphertext.'：未激活卡密已解封';
     }
 

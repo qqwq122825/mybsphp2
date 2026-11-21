@@ -20,3 +20,13 @@ export function userDetailModel(detail) {
 export function userBulkFields(bulk, selected, action, value) {
     return [...bulk.fields.filter(([key]) => !['id_list', 'action', 'action_value'].includes(key)), ['id_list', selected.map(row => row.id).join(',')], ['action', action], ['action_value', value ?? ''], ['_ui_bulk', '1']];
 }
+
+// Freeze uses its own POST; never submit stale detail fields or the edit form's PUT override.
+export function userFreezeFields(fields, action) {
+    return [...fields.filter(([key]) => key === '_token'), ['action', action]];
+}
+
+export function frozenTimeLabel(seconds) {
+    const value = Math.max(0, Math.floor(Number(seconds) || 0));
+    return `${Math.floor(value / 86400)}天 ${Math.floor(value % 86400 / 3600)}小时 ${Math.floor(value % 3600 / 60)}分 ${value % 60}秒`;
+}

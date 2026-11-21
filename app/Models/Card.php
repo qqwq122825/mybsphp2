@@ -65,22 +65,24 @@ class Card extends Model
 
     public function agentDeleteEligible(): bool
     {
-        if ($this->status === 'revoked') {
+        if (in_array($this->status, ['revoked', 'consumed', 'expired'], true)
+            || $this->revoked_at !== null || $this->user_status === 'revoked') {
             return false;
         }
 
-        $activated = $this->activated_at !== null || in_array($this->status, ['active', 'expired', 'consumed'], true);
-        if (! $activated) {
-            return true;
+        $at = CarbonImmutable::now();
+        if ($this->activated_at === null) {
+            return ! in_array($this->status, ['active', 'expired', 'consumed'], true);
         }
 
-        if (in_array($this->status, ['expired', 'consumed'], true) || $this->expires_at?->lte(now())) {
-            return false;
-        }
+        // A user freeze preserves the remaining budget at its original anchor.
+        $anchor = $this->user_status === 'frozen' && $this->user_frozen_at !== null
+            ? $this->user_frozen_at : $at;
 
         return $this->status === 'active'
-            && $this->activated_at !== null
-            && $this->activated_at->gte(now()->subDay());
+            && $this->activated_at->lte($at)
+            && $this->activated_at->gt($at->subHours(24))
+            && $this->timerRemainingSeconds($anchor) > 0;
     }
 
     /** Persist the business change and its per-card audit in the same transaction. */
