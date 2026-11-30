@@ -6,7 +6,7 @@ import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc';
 import { readSoftwareForm, formSubmission } from '../../resources/js/admin-ui/read-software.js';
 
 test('file manager keeps uploads and CSRF outside the software settings form', () => {
-    const files = { action: '/admin/applications/app/files', csrf: 'csrf', api_url: '/api/v2/software/1002/file', rows: [], page: 1, total: 0, per_page: 20 };
+    const files = { action: '/admin/applications/app/files', csrf: 'csrf', api_url: '/AppEn.php?appid=1002&md5=fixture', api_name: 'file.get', rows: [], page: 1, total: 0, per_page: 20 };
     const dom = new JSDOM(`<main data-element-config><div data-config-form data-default-config-tab="files"><button data-config-tab="files"><strong>文件管理</strong></button><form action="/admin/applications/app" method="post"><input name="_token" type="hidden" value="csrf"><input name="_method" type="hidden" value="PUT"></form><section data-config-panel="files"><script type="application/json" data-application-files-config>${JSON.stringify(files)}</script><form method="post" enctype="multipart/form-data" action="${files.action}"><input type="file" name="file"><input name="file_key" value="update"></form></section></div></main>`, { url: 'https://license.example' });
     const page = readSoftwareForm(dom.window.document.querySelector('main'));
     assert.deepEqual(page.files, files);
@@ -43,4 +43,20 @@ test('default-file upload has no manual identifiers and retains only file input'
     assert.match(source, /启用此文件/);
     const blade = readFileSync(new URL('../../resources/views/admin/applications/files.blade.php', import.meta.url), 'utf8');
     assert.doesNotMatch(blade, /name="file_key"|name="version"/);
+});
+
+
+test('file manager only advertises built-in AppEn and a same-IP five-second single-use link', () => {
+    const vue = readFileSync(new URL('../../resources/js/admin-ui/FileManager.vue', import.meta.url), 'utf8');
+    const blade = readFileSync(new URL('../../resources/views/admin/applications/files.blade.php', import.meta.url), 'utf8');
+    for (const source of [vue, blade]) {
+        assert.match(source, /内置 App API/);
+        assert.match(source, /api=file\.get/);
+        assert.match(source, /BSphpSeSsL=SESSION/);
+        assert.match(source, /key=DEVICE/);
+        assert.match(source, /5 秒/);
+        assert.match(source, /同一 IP/);
+        assert.match(source, /410/);
+        assert.doesNotMatch(source, /POST JSON|device_id|\/api\/v2\/software/);
+    }
 });
