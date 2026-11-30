@@ -31,14 +31,14 @@ final class ApplicationFileService
     {
         $this->authorize($application, $handle, $device);
         $file = ApplicationFile::query()->where('application_id', $application->id)
-            ->where('file_key', $key)->where('enabled', true)->first();
+            ->when($key !== '', fn ($query) => $query->where('file_key', $key))
+            ->where('enabled', true)->latest('id')->first();
         if (! $file || ! Storage::disk('local')->exists($file->path)) {
             throw new AccountAuthException('FILE_NOT_FOUND', '文件不存在或已停用。', 404);
         }
         $expires = now()->addMinutes(5);
 
         return [
-            'file_key' => $file->file_key, 'version' => $file->version,
             'name' => $file->original_name, 'size' => $file->size, 'sha256' => $file->sha256,
             'expires_at' => $expires->utc()->toISOString(),
             'download_url' => URL::temporarySignedRoute('client.files.download', $expires, [

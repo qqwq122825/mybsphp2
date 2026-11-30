@@ -17,6 +17,11 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 final class ClientFileController extends Controller
 {
+    public function current(Request $request, Application $application, ApplicationFileService $files): JsonResponse
+    {
+        return $this->show($request, $application, '', $files);
+    }
+
     public function show(Request $request, Application $application, string $fileKey, ApplicationFileService $files): JsonResponse
     {
         $data = $request->validate([

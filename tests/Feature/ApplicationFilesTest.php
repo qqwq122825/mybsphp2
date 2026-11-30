@@ -18,6 +18,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Tests\TestCase;
 
@@ -86,76 +87,132 @@ class ApplicationFilesTest extends TestCase
         return '/admin/applications/'.($software ?? $this->software)->public_id.'/files';
     }
 
-    /**
-     * @param  array<string, mixed>  $changes
-     * @return TestResponse<Response>
-     */
-    private function upload(string $content = 'release-one', array $changes = [], ?Application $software = null): TestResponse
+    /** @return TestResponse<Response> */
+    private function upload(string $bytes = 'release-one', ?Application $software = null): TestResponse
     {
-        return $this->postJson($this->endpoint($software), array_replace([
-            'file_key' => 'update', 'version' => '1.0.0', 'enabled' => true,
-            'file' => UploadedFile::fake()->createWithContent('更新.zip', $content),
-        ], $changes));
+        return $this->postJson($this->endpoint($software), ['file' => UploadedFile::fake()->createWithContent('MyApp', $bytes)]);
     }
 
-    /**
-     * @param  array<string, mixed>  $changes
+    /** @param array<string, mixed> $changes
      * @return TestResponse<Response>
      */
-    private function metadata(array $changes = [], string $code = '1002', string $key = 'update'): TestResponse
+    private function metadata(array $changes = [], string $code = '1002'): TestResponse
     {
-        return $this->postJson('/api/v2/software/'.$code.'/files/'.$key, array_replace([
+        return $this->postJson('/api/v2/software/'.$code.'/file', array_replace([
             'BSphpSeSsL' => $this->handle, 'device_id' => 'test-device',
         ], $changes));
     }
 
-    public function test_tab_and_upload_are_independent_from_basic_settings(): void
+    public function test_fixed_api_and_upload_form_have_no_user_file_key_or_version(): void
     {
         $this->login();
-        $this->get('/admin/applications/'.$this->software->public_id.'/edit?config_tab=files')->assertOk()
-            ->assertSee('data-config-tab="files"', false)->assertSee('data-default-config-tab="files"', false)
-            ->assertSee('data-application-files-config', false)->assertSee('文件管理')->assertSee('multipart/form-data', false);
-        $result = $this->upload()->assertOk()->assertJsonPath('rows.0.file_key', 'update')
-            ->assertJsonPath('rows.0.sha256', hash('sha256', 'release-one'))->assertJsonMissingPath('rows.0.path');
-        $file = ApplicationFile::query()->sole();
-        Storage::disk('local')->assertExists($file->path);
-        $this->assertStringStartsWith('application-files/', $file->path);
-        $this->assertStringEndsWith('.bin', $file->path);
-        $this->assertSame('文件测试', $this->software->fresh()->name);
+        $html = $this->get('/admin/applications/'.$this->software->public_id.'/edit?config_tab=files')->assertOk()
+            ->assertSee('data-config-tab="files"', false)->assertSee('data-default-config-tab="files"', false)->getContent();
+        $this->assertStringNotContainsString('name="file_key"', $html);
+        $this->assertStringNotContainsString('name="version"', $html);
+        $this->getJson($this->endpoint())->assertOk()->assertJsonPath('api_url', url('/api/v2/software/1002/file'));
+        $this->metadata()->assertNotFound();
+    }
+
+    public function test_first_file_auto_activates_and_extensionless_binary_is_unchanged(): void
+    {
+        $this->login();
+        $bytes = "\xcf\xfa\xed\xfe\x00\x80\xffbinary\n";
+        $this->upload($bytes)->assertOk()->assertJsonPath('rows.0.original_name', 'MyApp')
+            ->assertJsonPath('rows.0.enabled', true)->assertJsonMissingPath('rows.0.file_key')->assertJsonMissingPath('rows.0.version');
+        $metadata = $this->metadata()->assertOk()->assertJsonPath('data.name', 'MyApp')
+            ->assertJsonPath('data.sha256', hash('sha256', $bytes))->assertJsonMissingPath('data.version');
+        $url = $metadata->json('data.download_url');
+        $this->assertStringNotContainsString($this->handle, $url);
+        $download = $this->get($url)->assertOk()->assertDownload('MyApp')->assertHeader('X-Content-Type-Options', 'nosniff');
+        if (! $download->baseResponse instanceof BinaryFileResponse) {
+            $this->fail('Expected a binary download response');
+        }
+        $this->assertSame($bytes, $download->baseResponse->getFile()->getContent());
         $this->assertDatabaseHas('audit_logs', ['action' => 'application.file_uploaded']);
     }
 
-    public function test_native_upload_redirects_back_to_files_tab(): void
+    public function test_second_upload_is_retained_but_not_published_until_selected(): void
     {
         $this->login();
-        $this->post($this->endpoint(), ['file_key' => 'update', 'enabled' => '1', 'file' => UploadedFile::fake()->createWithContent('update.zip', 'native')])
+        $this->upload('A')->assertOk();
+        $first = ApplicationFile::query()->sole();
+        $oldUrl = $this->metadata()->assertOk()->json('data.download_url');
+        $this->upload('B')->assertOk()->assertJsonPath('rows.0.enabled', false);
+        $second = ApplicationFile::query()->latest('id')->firstOrFail();
+        $this->assertDatabaseCount('application_files', 2);
+        $this->metadata()->assertOk()->assertJsonPath('data.sha256', hash('sha256', 'A'));
+        $this->patchJson($this->endpoint().'/'.$second->public_id, ['enabled' => true])->assertOk();
+        $this->assertFalse($first->fresh()->enabled);
+        $this->assertTrue($second->fresh()->enabled);
+        $this->assertSame(1, ApplicationFile::query()->where('enabled', true)->count());
+        $this->metadata()->assertOk()->assertJsonPath('data.sha256', hash('sha256', 'B'));
+        $this->getJson($oldUrl)->assertNotFound();
+        Storage::disk('local')->assertExists($first->path);
+        $this->patchJson($this->endpoint().'/'.$first->public_id, ['enabled' => true])->assertOk();
+        $this->metadata()->assertOk()->assertJsonPath('data.sha256', hash('sha256', 'A'));
+        $this->assertFalse($second->fresh()->enabled);
+    }
+
+    public function test_disable_or_delete_active_file_never_publishes_another_file_implicitly(): void
+    {
+        $this->login();
+        $this->upload('A');
+        $this->upload('B');
+        $first = ApplicationFile::query()->oldest('id')->firstOrFail();
+        $action = $this->endpoint().'/'.$first->public_id;
+        $url = $this->metadata()->assertOk()->json('data.download_url');
+        $this->patchJson($action, ['enabled' => false])->assertOk();
+        $this->metadata()->assertNotFound();
+        $this->getJson($url)->assertNotFound();
+        $this->upload('C')->assertOk()->assertJsonPath('rows.0.enabled', false);
+        $this->metadata()->assertNotFound();
+        $this->patchJson($action, ['enabled' => true])->assertOk();
+        $this->deleteJson($action)->assertOk();
+        $this->metadata()->assertNotFound();
+        Storage::disk('local')->assertMissing($first->path);
+        $this->assertDatabaseCount('application_files', 2);
+    }
+
+    public function test_activation_in_one_app_does_not_change_other_apps_selection(): void
+    {
+        $this->login();
+        $other = $this->software('1003');
+        $this->upload('A');
+        $this->upload('X', $other);
+        $this->upload('B');
+        $latest = ApplicationFile::query()->where('application_id', $this->software->id)->latest('id')->firstOrFail();
+        $this->patchJson($this->endpoint().'/'.$latest->public_id, ['enabled' => true])->assertOk();
+        $this->assertSame(1, ApplicationFile::query()->where('application_id', $other->id)->where('enabled', true)->count());
+        $otherFile = ApplicationFile::query()->where('application_id', $other->id)->sole();
+        $this->patchJson($this->endpoint().'/'.$otherFile->public_id, ['enabled' => true])->assertNotFound();
+        $this->deleteJson($this->endpoint().'/'.$otherFile->public_id)->assertNotFound();
+        $this->get($this->endpoint().'/'.$otherFile->public_id.'/download')->assertNotFound();
+        $this->metadata(code: '1003')->assertUnauthorized();
+    }
+
+    public function test_upload_validation_and_native_form_redirect(): void
+    {
+        $this->login();
+        $this->postJson($this->endpoint(), [])->assertUnprocessable()->assertJsonValidationErrors('file');
+        $this->postJson($this->endpoint(), ['file' => UploadedFile::fake()->create('MyApp', 102401)])->assertUnprocessable()->assertJsonValidationErrors('file');
+        $this->assertDatabaseCount('application_files', 0);
+        $this->post($this->endpoint(), ['file' => UploadedFile::fake()->createWithContent('MyApp', 'native')])
             ->assertSessionHasNoErrors()->assertRedirect('/admin/applications/'.$this->software->public_id.'/edit?config_tab=files');
     }
 
-    public function test_upload_validation_rejects_missing_oversize_and_invalid_key(): void
+    public function test_guest_and_unprivileged_admin_cannot_manage_files(): void
     {
-        $this->login();
-        $this->upload(changes: ['file_key' => '../../escape'])->assertUnprocessable()->assertJsonValidationErrors('file_key');
-        $this->upload(changes: ['file' => null])->assertUnprocessable()->assertJsonValidationErrors('file');
-        $this->upload(changes: ['file' => UploadedFile::fake()->create('large.zip', 102401)])->assertUnprocessable()->assertJsonValidationErrors('file');
-        $this->assertDatabaseCount('application_files', 0);
+        $this->get($this->endpoint())->assertRedirect('/admin');
+        $this->login(false);
+        $this->getJson($this->endpoint())->assertForbidden();
+        $this->upload()->assertForbidden();
     }
 
-    public function test_valid_session_can_download_and_credentials_are_not_plaintext_in_url(): void
-    {
-        $this->login();
-        $this->upload()->assertOk();
-        $metadata = $this->metadata()->assertOk()->assertJsonPath('data.version', '1.0.0');
-        $url = $metadata->json('data.download_url');
-        $this->assertStringNotContainsString($this->handle, $url);
-        $download = $this->get($url)->assertOk()->assertHeader('X-Content-Type-Options', 'nosniff')->assertDownload();
-        $this->assertStringContainsString(rawurlencode('更新.zip'), $download->headers->get('Content-Disposition'));
-    }
-
-    public function test_issued_but_unbound_handle_and_wrong_device_cannot_request_file(): void
+    public function test_unbound_session_wrong_device_and_malformed_requests_are_rejected(): void
     {
         $this->metadata(['BSphpSeSsL' => app(ClientSessionService::class)->issueHandle()])->assertUnauthorized();
-        $this->metadata(['device_id' => 'another-device'])->assertUnauthorized();
+        $this->metadata(['device_id' => 'wrong'])->assertUnauthorized();
         $this->metadata(['device_id' => ''])->assertUnprocessable();
         $this->metadata(['BSphpSeSsL' => []])->assertUnprocessable();
     }
@@ -171,83 +228,14 @@ class ApplicationFilesTest extends TestCase
         $this->metadata()->assertUnauthorized();
     }
 
-    public function test_download_checks_revocation_again_after_url_is_issued(): void
+    public function test_download_revalidates_session_and_software_state(): void
     {
         $this->login();
-        $this->upload()->assertOk();
+        $this->upload();
         $url = $this->metadata()->assertOk()->json('data.download_url');
         ApplicationClientSession::query()->update(['status' => 'logged_out']);
         $this->getJson($url)->assertUnauthorized();
-    }
-
-    public function test_signed_url_expires_and_cannot_be_tampered_with(): void
-    {
-        $this->login();
-        $this->upload()->assertOk();
-        $url = $this->metadata()->assertOk()->json('data.download_url');
-        $this->getJson($url.'&tamper=1')->assertForbidden();
-        $this->travel(6)->minutes();
-        $this->getJson($url)->assertForbidden();
-    }
-
-    public function test_same_key_replaces_file_and_invalidates_old_download(): void
-    {
-        $this->login();
-        $this->upload()->assertOk();
-        $old = ApplicationFile::query()->sole()->path;
-        $url = $this->metadata()->assertOk()->json('data.download_url');
-        $this->upload('release-two', ['version' => '2.0.0'])->assertOk();
-        $this->assertDatabaseCount('application_files', 1);
-        Storage::disk('local')->assertMissing($old);
-        $this->getJson($url)->assertNotFound();
-        $this->metadata()->assertOk()->assertJsonPath('data.sha256', hash('sha256', 'release-two'));
-    }
-
-    public function test_disable_and_delete_block_existing_links(): void
-    {
-        $this->login();
-        $this->upload()->assertOk();
-        $url = $this->metadata()->assertOk()->json('data.download_url');
-        $file = ApplicationFile::query()->sole();
-        $action = $this->endpoint().'/'.$file->public_id;
-        $this->patchJson($action, ['enabled' => false])->assertOk();
-        $this->metadata()->assertNotFound();
-        $this->getJson($url)->assertNotFound();
-        $this->patchJson($action, ['enabled' => true])->assertOk();
-        $this->metadata()->assertOk();
-        $this->deleteJson($action)->assertOk()->assertJsonCount(0, 'rows');
-        Storage::disk('local')->assertMissing($file->path);
-        $this->metadata()->assertNotFound();
-        $this->getJson($url)->assertNotFound();
-    }
-
-    public function test_cross_software_sessions_and_admin_file_mutations_are_denied(): void
-    {
-        $this->login();
-        $this->upload()->assertOk();
-        $other = $this->software('1003');
-        $this->upload('other', software: $other)->assertOk();
-        $file = ApplicationFile::query()->where('application_id', $other->id)->sole();
-        $this->metadata(code: '1003')->assertUnauthorized();
-        $this->deleteJson($this->endpoint().'/'.$file->public_id)->assertNotFound();
-        $this->patchJson($this->endpoint().'/'.$file->public_id, ['enabled' => false])->assertNotFound();
-        $this->get($this->endpoint().'/'.$file->public_id.'/download')->assertNotFound();
-        $this->getJson($this->endpoint())->assertOk()->assertJsonCount(1, 'rows');
-    }
-
-    public function test_guest_and_unprivileged_administrator_cannot_manage_files(): void
-    {
-        $this->get($this->endpoint())->assertRedirect('/admin');
-        $this->login(false);
-        $this->getJson($this->endpoint())->assertForbidden();
-        $this->upload()->assertForbidden();
-    }
-
-    public function test_disabled_software_and_missing_disk_file_are_not_downloadable(): void
-    {
-        $this->login();
-        $this->upload()->assertOk();
-        $url = $this->metadata()->assertOk()->json('data.download_url');
+        ApplicationClientSession::query()->update(['status' => 'active']);
         $this->software->update(['status' => 'suspended']);
         $this->metadata()->assertForbidden();
         $this->getJson($url)->assertForbidden();
@@ -257,20 +245,46 @@ class ApplicationFilesTest extends TestCase
         $this->getJson($url)->assertNotFound();
     }
 
-    public function test_legacy_gateway_uses_encrypted_file_get_with_bound_session(): void
+    public function test_signed_download_url_expires_and_rejects_tampering(): void
     {
         $this->login();
-        $this->upload()->assertOk();
+        $this->upload();
+        $url = $this->metadata()->assertOk()->json('data.download_url');
+        $this->getJson($url.'&tamper=1')->assertForbidden();
+        $this->travel(6)->minutes();
+        $this->getJson($url)->assertForbidden();
+    }
+
+    public function test_legacy_file_get_requires_no_file_key_and_returns_active_selection(): void
+    {
+        $this->login();
+        $this->upload();
         $software = app(ApplicationCredentialService::class)->ensure($this->software);
         $cipher = app(HybridPacketCipher::class);
         $packet = $cipher->sealRequestWithContext($software, http_build_query([
-            'api' => 'file.get', 'file_key' => 'update', 'BSphpSeSsL' => $this->handle, 'key' => 'test-device',
+            'api' => 'file.get', 'BSphpSeSsL' => $this->handle, 'key' => 'test-device',
         ]));
-        $response = $this->postJson('/AppEn.php?appid=1002&md5='.$software->gateway_token, $packet['envelope'])->assertOk()->json();
-        $plain = $cipher->openResponse($response, $packet['session_key'], $packet['request_nonce']);
+        $response = $this->postJson('/AppEn.php?appid='.$software->code.'&md5='.$software->gateway_token, $packet['envelope'])->assertOk();
+        $plain = $cipher->openResponse($response->json(), $packet['session_key'], $packet['request_nonce']);
         $this->assertStringStartsWith('01|', $plain);
-        $metadata = json_decode(substr($plain, 3), true, 512, JSON_THROW_ON_ERROR);
-        $this->assertSame('update', $metadata['file_key']);
-        $this->get($metadata['download_url'])->assertOk();
+        $data = json_decode(substr($plain, 3), true);
+        $this->assertSame('MyApp', $data['name']);
+        $this->get($data['download_url'])->assertOk();
+    }
+
+    public function test_upgrade_preserves_latest_enabled_per_app_and_keeps_all_files(): void
+    {
+        $this->login();
+        $other = $this->software('1003');
+        $this->upload('A');
+        $this->upload('B');
+        $this->upload('X', $other);
+        ApplicationFile::query()->update(['enabled' => true]);
+        $migration = require database_path('migrations/2026_12_01_000042_select_single_active_application_file.php');
+        $migration->up();
+        $this->assertDatabaseCount('application_files', 3);
+        $this->assertSame(1, ApplicationFile::query()->where('application_id', $this->software->id)->where('enabled', true)->count());
+        $this->assertSame(1, ApplicationFile::query()->where('application_id', $other->id)->where('enabled', true)->count());
+        $this->metadata()->assertOk()->assertJsonPath('data.sha256', hash('sha256', 'B'));
     }
 }
