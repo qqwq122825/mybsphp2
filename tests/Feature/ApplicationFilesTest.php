@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Applications\ApplicationCredentialService;
+use App\Applications\DailyVerificationCodec;
 use App\Applications\HybridPacketCipher;
 use App\Auth\SystemAccessSynchronizer;
+use App\Files\MachOReleaseMetadata;
 use App\Install\InstallationManager;
 use App\Models\Administrator;
 use App\Models\Application;
@@ -532,5 +534,167 @@ class ApplicationFilesTest extends TestCase
         $url = $this->metadata()->assertOk()->json('data.download_url');
         $this->get($url)->assertOk();
         $this->assertSame('active', ApplicationClientSession::query()->sole()->status);
+    }
+
+    public function test_first_helper_heartbeat_releases_three_values_but_periodic_or_bad_crc_does_not(): void
+    {
+        $this->software->forceFill(['payload_value_ciphertext' => '0x16a627b0,0x21ADEC,0x610A0'])->save();
+        $this->software->riskPolicy()->create(['enabled' => false, 'security_report_mode' => 'observe']);
+        $base = ['api' => 'timeout.lg', 'runtime_request' => '1', 'ih' => '{"cm":0,"role":"helper"}'];
+        $fields = explode('|', $this->securityExchange($base));
+        $this->assertSame('5031', $fields[0]);
+        $this->assertSame('runtime-v1', $fields[9]);
+        foreach ([0x16A627B0, 0x21ADEC, 0x610A0] as $index => $value) {
+            $this->assertSame($value, app(DailyVerificationCodec::class)->decryptUInt32($fields[6 + $index]));
+        }
+        foreach ([
+            ['runtime_request' => '0'], ['ih' => ''], ['ih' => '{"cm":0,"role":"launcher"}'],
+            ['ih' => '{"cm":1,"role":"helper"}'], ['ih' => '{"role":"helper"}'],
+            ['ih' => '{"cm":0,"tm":1,"role":"helper"}'],
+        ] as $changes) {
+            $fields = explode('|', $this->securityExchange(array_replace($base, $changes)));
+            $this->assertSame('5031', $fields[0]);
+            $this->assertSame(['', '', '', ''], array_slice($fields, 6));
+        }
+        $this->software->riskPolicy()->update(['security_report_mode' => 'enforce']);
+        $fields = explode('|', $this->securityExchange(array_replace($base, ['ih' => '{"cm":1,"role":"helper"}'])));
+        $this->assertSame('5026', $fields[0]);
+        $this->assertSame(['', '', '', '卡密不存在'], array_slice($fields, 6));
+        $this->assertSame('security_blocked', ApplicationClientSession::query()->sole()->status);
+    }
+
+    public function test_invalid_runtime_config_cannot_partially_release_values(): void
+    {
+        $base = ['api' => 'timeout.lg', 'runtime_request' => '1', 'ih' => '{"cm":0,"role":"helper"}'];
+        foreach (['', '0x0', '0x100000000', '0x1,0x2', '0x1,<bad>,0x3'] as $config) {
+            $this->software->forceFill(['payload_value_ciphertext' => $config])->save();
+            $this->assertSame(['', '', '', ''], array_slice(explode('|', $this->securityExchange($base)), 6));
+        }
+        $this->software->forceFill(['payload_value_ciphertext' => '0x16a627b0'])->save();
+        $fields = explode('|', $this->securityExchange($base));
+        $this->assertSame(0x16A627B0, app(DailyVerificationCodec::class)->decryptUInt32($fields[6]));
+        $this->assertSame(['', '', 'runtime-v1'], array_slice($fields, 7));
+    }
+
+    private function releaseFixture(string $version = '1.0', string $build = '1'): string
+    {
+        $json = json_encode(['schema' => 1, 'component' => 'mdh', 'version' => $version, 'build' => $build, 'protocol' => 1], JSON_THROW_ON_ERROR);
+        $size = 184 + strlen($json);
+
+        return pack('V8', 0xFEEDFACF, 0x100000C, 0, 2, 1, 152, 0, 0)
+            .pack('V2a16P4V4', 0x19, 152, '__TEXT', 0, $size, 0, $size, 7, 5, 1, 0)
+            .pack('a16a16P2V8', '__mtxver', '__TEXT', 0, strlen($json), 184, 0, 0, 0, 0, 0, 0, 0).$json;
+    }
+
+    /** @return array<string, string> */
+    private function cacheQuery(string $version = '1.0', string $build = '1', string $checkOnly = '1'): array
+    {
+        return ['version_check' => '1', 'check_only' => $checkOnly, 'cached_version' => $version, 'cached_build' => $build, 'cached_protocol' => '1'];
+    }
+
+    public function test_matching_release_returns_no_url_and_allocates_no_ticket(): void
+    {
+        $this->login();
+        $this->upload($this->releaseFixture())->assertOk();
+        $this->metadata($this->cacheQuery())->assertOk()->assertJsonPath('data.version_check', 1)
+            ->assertJsonPath('data.release.version', '1.0')->assertJsonPath('data.release.build', '1')
+            ->assertJsonPath('data.need_download', false)->assertJsonMissingPath('data.download_url')->assertJsonMissingPath('data.expires_at');
+        $this->assertSame(0, DB::table('application_file_downloads')->count());
+    }
+
+    public function test_changed_release_check_only_then_real_download_preserves_single_use(): void
+    {
+        $this->login();
+        $this->upload($this->releaseFixture('1.1', '2'))->assertOk();
+        ApplicationFile::query()->sole()->update(['force_update' => true]);
+        $this->metadata($this->cacheQuery())->assertOk()->assertJsonPath('data.need_download', true)
+            ->assertJsonPath('data.release.version', '1.1')->assertJsonMissingPath('data.download_url');
+        $this->assertSame(0, DB::table('application_file_downloads')->count());
+        $url = $this->metadata($this->cacheQuery(checkOnly: '0'))->assertOk()->assertJsonPath('data.need_download', true)->json('data.download_url');
+        $this->get($url)->assertOk();
+        $this->getJson($url)->assertStatus(410);
+    }
+
+    public function test_missing_release_metadata_does_not_weaken_legacy_downloads(): void
+    {
+        $this->login();
+        $this->upload('ordinary-extensionless-bytes')->assertOk();
+        $this->metadata($this->cacheQuery())->assertStatus(409)->assertJsonPath('error.code', 'FILE_RELEASE_METADATA_MISSING');
+        $this->assertSame(0, DB::table('application_file_downloads')->count());
+        $this->metadata()->assertOk()->assertJsonMissingPath('data.release');
+    }
+
+    public function test_cached_version_never_bypasses_session_device_or_blacklist_checks(): void
+    {
+        $this->login();
+        $this->upload($this->releaseFixture())->assertOk();
+        $this->metadata($this->cacheQuery() + ['key' => 'wrong'])->assertUnauthorized();
+        $this->metadata($this->cacheQuery() + ['BSphpSeSsL' => str_repeat('b', 64)])->assertUnauthorized();
+        GlobalSecurityBlock::rememberDevice('test-device', 'ADMIN_BLOCK', 'version fixture');
+        $this->metadata($this->cacheQuery())->assertUnauthorized()->assertJsonMissingPath('data.download_url');
+        $this->assertSame(0, DB::table('application_file_downloads')->count());
+    }
+
+    public function test_invalid_cached_version_and_invalid_metadata_are_rejected(): void
+    {
+        $this->login();
+        $this->upload($this->releaseFixture())->assertOk();
+        $this->metadata($this->cacheQuery(version: '<bad>'))->assertStatus(422)->assertJsonPath('error.code', 'FILE_CACHE_VERSION_INVALID');
+        $this->assertSame(0, DB::table('application_file_downloads')->count());
+        $this->assertNull(app(MachOReleaseMetadata::class)->read(storage_path('missing-version-fixture')));
+    }
+
+    public function test_nonforced_old_cache_has_no_download_url_even_when_download_requested(): void
+    {
+        $this->login();
+        $this->upload($this->releaseFixture('1.1', '2'))->assertOk()->assertJsonPath('rows.0.force_update', false)->assertJsonPath('rows.0.release.version', '1.1')->assertJsonPath('rows.0.release.build', '2');
+        foreach (['1', '0'] as $check) {
+            $this->metadata($this->cacheQuery(checkOnly: $check))->assertOk()->assertJsonPath('data.force_update', false)
+                ->assertJsonPath('data.need_download', false)->assertJsonMissingPath('data.download_url');
+        }
+        $this->assertSame(0, DB::table('application_file_downloads')->count());
+    }
+
+    public function test_missing_cache_can_download_without_force_update(): void
+    {
+        $this->login();
+        $this->upload($this->releaseFixture())->assertOk();
+        $data = $this->cacheQuery(version: '', build: '', checkOnly: '0');
+        $data['cached_protocol'] = '';
+        $this->metadata($data)->assertOk()->assertJsonPath('data.force_update', false)->assertJsonPath('data.need_download', true);
+        $this->assertSame(1, DB::table('application_file_downloads')->count());
+    }
+
+    public function test_omitted_version_is_missing_cache_and_returns_url_for_both_force_modes(): void
+    {
+        $this->login();
+        $this->upload($this->releaseFixture())->assertOk();
+        foreach ([false, true] as $force) {
+            ApplicationFile::query()->sole()->update(['force_update' => $force]);
+            $check = ['version_check' => '1', 'check_only' => '1'];
+            $this->metadata($check)->assertOk()->assertJsonPath('data.need_download', true)
+                ->assertJsonPath('data.force_update', $force)->assertJsonMissingPath('data.download_url');
+            $this->assertSame(0, DB::table('application_file_downloads')->count());
+            $url = $this->metadata(['version_check' => '1', 'check_only' => '0'])->assertOk()
+                ->assertJsonPath('data.need_download', true)->assertJsonPath('data.force_update', $force)->json('data.download_url');
+            $this->assertIsString($url);
+            $this->get($url)->assertOk();
+            $this->getJson($url)->assertStatus(410);
+            DB::table('application_file_downloads')->delete();
+        }
+    }
+
+    public function test_admin_force_update_toggle_does_not_switch_active_file(): void
+    {
+        $this->login();
+        $this->upload($this->releaseFixture())->assertOk();
+        $file = ApplicationFile::query()->sole();
+        $this->patchJson($this->endpoint().'/'.$file->public_id, ['force_update' => true])->assertOk()->assertJsonPath('rows.0.force_update', true);
+        $this->assertTrue($file->fresh()->enabled);
+        $this->metadata($this->cacheQuery())->assertOk()->assertJsonPath('data.force_update', true)->assertJsonPath('data.need_download', false)->assertJsonMissingPath('data.download_url');
+        $this->patchJson($this->endpoint().'/'.$file->public_id, [])->assertUnprocessable();
+        $this->patchJson($this->endpoint().'/'.$file->public_id, ['force_update' => false])->assertOk()->assertJsonPath('rows.0.force_update', false);
+        $this->assertTrue($file->fresh()->enabled);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'application.file_status_updated']);
     }
 }

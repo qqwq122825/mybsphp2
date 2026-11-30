@@ -56,3 +56,33 @@ php artisan optimize:clear
 确保 storage 可写。若需要上传接近 100 MB 的文件，PHP 可配置 `upload_max_filesize=100M`、`post_max_size=110M`，Nginx `client_max_body_size 110m`，并检查上游代理限制。无需公开私有目录、无需 storage:link。
 
 回滚脚本只恢复源代码/构建产物，不修改生产数据库或上传文件。新增 application_file_downloads 迁移用于一次性票据；历史上传文件不变。测试使用内存 SQLite，未操作原工程数据库。
+
+## mdh 版本协商（V6，需前后端一起升级）
+
+后台每行显示文件名、自动解析的 Version/Build、启用状态及“强制更新”独立开关。强制更新默认关闭；切换强制不会切换启用文件，操作仍走权限、CSRF、审计。上传仍只选择文件。迁移44增加 force_update，旧文件默认非强制。
+
+登录后用现有 AppEn 请求（参数值仍需 URL 编码）：
+
+```text
+api=file.get&BSphpSeSsL=SESSION&key=DEVICE&version_check=1&check_only=1&cached_version=1.0&cached_build=1&cached_protocol=1
+```
+
+服务器先校验授权/设备/黑名单，再解析当前启用 mdh 的 __TEXT,__mtxver 元数据。成功仍是01|JSON，增加 version_check:1、release:{schema:1,component:mdh,version,build,protocol:1}、force_update 和 need_download。
+
+- 有缓存 + 非强制：版本不同也 need_download:false，绝不返回地址。
+- 有缓存 + 同版本：无论是否强制，need_download:false，无地址。
+- 有缓存 + 强制 + 版本不同：need_download:true。
+- 无缓存（cached_*为空）：need_download:true，即使非强制也需首次下载。
+- check_only=1 永不生成下载票据/地址；真正准备下载时重发同样字段并设置 check_only=0，仅 need_download:true 才签发5秒、同IP、单次链接。
+
+未知/损坏元数据返回409 FILE_RELEASE_METADATA_MISSING；无远程文件仍是 FILE_NOT_FOUND（现有AppEn HTTP200 ok:false）。版本字段不作为安全证明，缓存是否可用由客户端现有摘要/CRC/会话校验决定。省略 version_check 的老客户端仍走旧版直接申请模式。
+
+客户端不弹更新确认框。非强制时静默沿用旧版；需要下载时由启动流程单次请求新票据并自动尝试。当前主程序的 MTXHelperExpectedSHA256 固定发布批准和 CRC/UUID 清单保持不变：尚未被当前主程序批准的新mdh不会自动安装；版本号不能绕过它们。任意跨版本热更新还需要配套的可信发布清单/宿主批准，不能仅凭改 Version 就宣称任意mdh可更新。
+
+## 客户端删除顺序补充（副本，未部署）
+
+强制且 need_download=true，或本地没有可读取版本时，客户端在拿到有效下载地址后先删除自身 mdh/active.plist，再 GET；失败不恢复旧版。缺失 cached_version（其余缓存字段也应为空）时不要求强制开关，check_only=0 返回首次下载地址；check_only=1 只返回 need_download=true，不发票据。服务端该判断已有，本次增加两种 force 模式的真实加密 AppEn/一次性 GET 回归。版本比较与 ih.cm CRC 心跳处置分离。下载字节仍受客户端原固定 SHA 限制；该限制与更新失败后无本地文件的风险均未隐藏。
+
+## 首次心跳运行参数补充（副本，未部署）
+
+登录不再下发 payload 内容；a1/a2/a3 迁至干净 helper 首次心跳 fields[6..8]。登录/心跳 CRC 异常继续走现有处置模式，被拉黑会话后续心跳5026并公开“卡密不存在”，运行参数为空。详见 HEARTBEAT_RUNTIME_PROTOCOL.md。旧客户端需配套升级；不把客户端 cm 声明当作可信远程证明。

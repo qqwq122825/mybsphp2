@@ -146,7 +146,8 @@ final class CardActivationService
     private function result(Card $card, string $appsafecode, string $sessionHandle = ''): array
     {
         $application = $card->application;
-        $payload = $application->verificationData();
+        // Runtime parameters are released only by a clean helper heartbeat.
+        $payload = '';
         $encryptedPayload = $this->dailyCodec->encodePayload($payload);
         $signature = $this->dailyCodec->dailySignature();
         // Keep the configured application timezone in the wire value. Carbon's

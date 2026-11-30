@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue';
-import { ElAlert, ElButton, ElMessage, ElMessageBox, ElPagination, ElTable, ElTableColumn, ElTag, ElUpload } from 'element-plus';
+import { ElAlert, ElButton, ElMessage, ElMessageBox, ElPagination, ElSwitch, ElTable, ElTableColumn, ElTag, ElUpload } from 'element-plus';
 import { copyText } from './forms';
 
 const props = defineProps({ page: Object, preview: Boolean });
@@ -41,6 +41,12 @@ async function toggle(row) {
         if (data) { state.value = data; ElMessage.success(data.message); }
     });
 }
+async function setForceUpdate(row, enabled) {
+    await perform(async () => {
+        const data = await send(row.action, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force_update: enabled }) });
+        if (data) { state.value = data; ElMessage.success(data.message); }
+    });
+}
 async function remove(row) {
     try { await ElMessageBox.confirm(`确认删除“${row.original_name}”？原下载地址将立即失效。`, '删除文件', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }); }
     catch { return; }
@@ -63,11 +69,14 @@ const size = bytes => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(2)} MB` : 
         </el-upload>
         <el-button type="primary" :loading="busy" :disabled="!selected.length" @click="save">上传文件</el-button>
         <p class="ep-field-help">客户端下载链接有效期 5 秒，绑定申请时 IP，同一 IP 的首次有效 GET 即作废，重复下载返回 410。中断后请重新申请，不支持断点续传。</p>
+        <p class="ep-field-help">强制更新默认关闭：已有旧缓存可继续使用且不返回下载地址；开启后，版本不一致才要求更新。没有可用缓存仍需下载。</p>
         <el-table :data="state.rows" empty-text="暂无文件，请上传无后缀的主程序文件" border stripe>
             <el-table-column prop="original_name" label="文件名" min-width="190" show-overflow-tooltip />
+            <el-table-column label="版本 / Build" min-width="145"><template #default="{ row }">{{ row.release ? `${row.release.version} / ${row.release.build}` : '未带版本' }}</template></el-table-column>
             <el-table-column label="大小" width="110"><template #default="{ row }">{{ size(row.size) }}</template></el-table-column>
             <el-table-column prop="updated_at" label="更新时间（北京时间）" width="180" />
             <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '当前启用' : '未启用' }}</el-tag></template></el-table-column>
+            <el-table-column label="强制更新" width="125"><template #default="{ row }"><el-switch :model-value="row.force_update" :disabled="busy" :aria-label="`强制更新 ${row.original_name}`" @change="value => setForceUpdate(row, value)" /></template></el-table-column>
             <el-table-column label="操作" min-width="280" fixed="right"><template #default="{ row }">
                 <el-button link type="primary" tag="a" :href="row.download_url">下载</el-button>
                 <el-button link :disabled="busy" @click="copyText(row.sha256)">校验值</el-button>

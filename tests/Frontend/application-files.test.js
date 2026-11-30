@@ -62,3 +62,17 @@ test('file management hides duplicate AppEn address but retains download rules a
     assert.match(settings, /服务器地址/);
     assert.match(settings, /data-copy="\{\{ \$serverAddress \}\}"/);
 });
+
+
+test('file manager force-update policy uses an independent audited PATCH and does not expose API address', () => {
+    const vue = readFileSync(new URL('../../resources/js/admin-ui/FileManager.vue', import.meta.url), 'utf8');
+    const blade = readFileSync(new URL('../../resources/views/admin/applications/files.blade.php', import.meta.url), 'utf8');
+    assert.match(vue, /force_update: enabled/);
+    assert.match(vue, /model-value="row\.force_update"/);
+    assert.match(vue, /setForceUpdate\(row, value\)/);
+    assert.match(blade, /name="force_update"/);
+    for (const source of [vue, blade]) {
+        assert.match(source, /强制更新默认关闭/);
+        assert.doesNotMatch(source, /内置 App API|page\.api_url/);
+    }
+});

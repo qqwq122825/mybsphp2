@@ -10,13 +10,16 @@
                 <button type="submit" class="button button-primary">上传文件</button>
             </form>
             <p>客户端下载链接有效期 5 秒，绑定申请时 IP，同一 IP 的首次有效 GET 即作废，重复下载返回 410。中断后请重新申请，不支持断点续传。</p>
+            <p>强制更新默认关闭：已有旧缓存可继续使用且不返回下载地址；开启后版本不一致才要求更新。没有可用缓存仍需下载。</p>
             <div style="overflow-x:auto"><table class="peer-presence-table">
-                <thead><tr><th>文件名</th><th>大小</th><th>更新时间（北京时间）</th><th>状态</th><th>操作</th></tr></thead>
+                <thead><tr><th>文件名</th><th>版本 / Build</th><th>大小</th><th>更新时间（北京时间）</th><th>状态</th><th>强制更新</th><th>操作</th></tr></thead>
                 <tbody>
                 @forelse($applicationFiles['rows'] as $row)
                     <tr>
                         <td title="SHA-256: {{ $row['sha256'] }}">{{ $row['original_name'] }}</td>
+                        <td>{{ $row['release'] ? $row['release']['version'].' / '.$row['release']['build'] : '未带版本' }}</td>
                         <td>{{ number_format($row['size'] / 1024, 1) }} KB</td><td>{{ $row['updated_at'] }}</td><td>{{ $row['enabled'] ? '当前启用' : '未启用' }}</td>
+                        <td><form method="post" action="{{ $row['action'] }}">@csrf @method('PATCH')<input type="hidden" name="force_update" value="{{ $row['force_update'] ? '0' : '1' }}"><button type="submit" class="button">{{ $row['force_update'] ? '关闭强制更新' : '开启强制更新' }}</button></form></td>
                         <td>
                             <a class="button" href="{{ $row['download_url'] }}">下载</a>
                             <form method="post" action="{{ $row['action'] }}" style="display:inline">@csrf @method('PATCH')<input type="hidden" name="enabled" value="{{ $row['enabled'] ? '0' : '1' }}"><button class="button" type="submit">{{ $row['enabled'] ? '停用' : '启用此文件' }}</button></form>
@@ -24,7 +27,7 @@
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="5">暂无文件，请上传无后缀的主程序文件。</td></tr>
+                    <tr><td colspan="7">暂无文件，请上传无后缀的主程序文件。</td></tr>
                 @endforelse
                 </tbody>
             </table></div>
