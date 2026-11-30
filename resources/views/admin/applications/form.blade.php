@@ -84,6 +84,7 @@
                 ->contains(fn (string $field): bool => $errors->has($field));
             $defaultConfigTab = request('config_tab') === 'proxy' || $errors->hasAny(['enabled', 'permission', 'action'])
                 ? 'proxy' : ($errors->has('peer_display_enabled') ? 'entertainment' : ($communicationError ? 'communication' : ($limitError ? 'limits' : 'basic')));
+            if (request('config_tab') === 'files' || ($errors->hasAny(['file', 'file_key', 'version']) || (old('file_key') !== null && $errors->has('enabled')))) $defaultConfigTab = 'files';
             if (request('config_tab') === 'entertainment' && ! $errors->any()) $defaultConfigTab = 'entertainment';
         @endphp
         <div class="software-config-form" data-config-form
@@ -112,6 +113,9 @@
                 </button>
                 <button type="button" role="tab" data-config-tab="entertainment" aria-controls="software-panel-entertainment">
                     <span>05</span><strong>娱乐设置</strong><small>同行显示与在线昵称</small>
+                </button>
+                <button type="button" role="tab" data-config-tab="files" aria-controls="software-panel-files">
+                    <span>06</span><strong>文件管理</strong><small>更新包和配置文件</small>
                 </button>
             </nav>
 
@@ -339,13 +343,14 @@
             </section>
             </div>
 
-            <div class="form-submit-bar" data-config-submit-bar @if($defaultConfigTab === 'proxy') style="display:none" @endif>
+            <div class="form-submit-bar" data-config-submit-bar @if(in_array($defaultConfigTab, ['proxy', 'files'], true)) style="display:none" @endif>
                 <span>保存后立即应用当前软件的全部配置。</span>
                 <button class="button button-primary" type="submit">确认保存</button>
             </div>
             </form>
 
             @include('admin.applications.proxy-link')
+            @include('admin.applications.files')
 
         </div>
     @endif
