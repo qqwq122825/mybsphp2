@@ -31,3 +31,9 @@ Route::prefix('/v2/software/{application:code}/peer-presence')->middleware('thro
     Route::post('/heartbeat', [\App\Http\Controllers\PeerPresenceController::class, 'heartbeat']);
     Route::post('/leave', [\App\Http\Controllers\PeerPresenceController::class, 'leave']);
 });
+
+// File metadata is private: a login-bound session is required even with a known software code.
+Route::post('/v2/software/{application:code}/files/{fileKey}', [\App\Http\Controllers\ClientFileController::class, 'show'])
+    ->middleware(['client.enabled', 'throttle:60,1'])->where('fileKey', '[A-Za-z0-9_-]{1,64}');
+Route::get('/v2/apps/{application}/files/{file}/download', [\App\Http\Controllers\ClientFileController::class, 'download'])
+    ->middleware(['client.enabled', 'signed', 'throttle:60,1'])->name('client.files.download');

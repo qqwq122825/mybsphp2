@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc';
+import { readSoftwareForm, formSubmission } from '../../resources/js/admin-ui/read-software.js';
+
+test('file manager keeps uploads and CSRF outside the software settings form', () => {
+    const files = { action: '/admin/applications/app/files', csrf: 'csrf', api_url: '/api/v2/software/1002/files/FILE_KEY', rows: [], page: 1, total: 0, per_page: 20 };
+    const dom = new JSDOM(`<main data-element-config><div data-config-form data-default-config-tab="files"><button data-config-tab="files"><strong>文件管理</strong></button><form action="/admin/applications/app" method="post"><input name="_token" type="hidden" value="csrf"><input name="_method" type="hidden" value="PUT"></form><section data-config-panel="files"><script type="application/json" data-application-files-config>${JSON.stringify(files)}</script><form method="post" enctype="multipart/form-data" action="${files.action}"><input type="file" name="file"><input name="file_key" value="update"></form></section></div></main>`, { url: 'https://license.example' });
+    const page = readSoftwareForm(dom.window.document.querySelector('main'));
+    assert.deepEqual(page.files, files);
+    assert.equal(page.activeTab, 'files');
+    assert.deepEqual(page.tabs, [{ name: 'files', label: '文件管理' }]);
+    assert.deepEqual(Object.fromEntries(formSubmission(page, {})), { _token: 'csrf', _method: 'PUT' });
+    dom.window.close();
+});
+
+test('Element Plus file manager compiles and does not shadow the page prop', () => {
+    const source = readFileSync(new URL('../../resources/js/admin-ui/FileManager.vue', import.meta.url), 'utf8');
+    const { descriptor, errors } = parse(source); assert.deepEqual(errors, []);
+    const script = compileScript(descriptor, { id: 'files-test' });
+    assert.equal(script.bindings.page, 'props');
+    const template = compileTemplate({ id: 'files-test', source: descriptor.template.content, compilerOptions: { bindingMetadata: script.bindings } });
+    assert.deepEqual(template.errors, []);
+    assert.match(source, /new FormData/); assert.match(source, /X-CSRF-TOKEN/);
+    assert.match(source, /ElMessageBox\.confirm/); assert.match(source, /prop="original_name"/);
+    assert.match(source, /1024 \* 1024/); assert.doesNotMatch(source, /v-html/);
+});
+
+test('file tab hides the unrelated save button in both form implementations', () => {
+    const form = readFileSync(new URL('../../resources/js/admin-ui/SoftwareForm.vue', import.meta.url), 'utf8');
+    const native = readFileSync(new URL('../../public/assets/js/mybsphp.js', import.meta.url), 'utf8');
+    assert.match(form, /!\['proxy', 'files'\]\.includes\(activeTab\)/);
+    assert.match(native, /\['proxy', 'files'\]\.includes\(name\)/);
+});

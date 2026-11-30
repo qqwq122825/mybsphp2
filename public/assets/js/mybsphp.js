@@ -356,7 +356,7 @@
                 panel.hidden = panel.dataset.configPanel !== name;
             });
             configForm.querySelectorAll('[data-config-submit-bar]').forEach((bar) => {
-                bar.style.display = name === 'proxy' ? 'none' : '';
+                bar.style.display = ['proxy', 'files'].includes(name) ? 'none' : '';
             });
             if (useBrowserHash && updateHash) history.replaceState(null, '', `#${name}`);
             configForm.dispatchEvent(new CustomEvent('workspace:config-tab', {

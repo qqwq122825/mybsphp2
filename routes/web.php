@@ -203,6 +203,21 @@ Route::prefix('{adminPath}')
             Route::get('/applications/{application}/edit', [AdminApplicationController::class, 'edit'])
                 ->middleware('can:'.AdminPermission::ApplicationsUpdate->value)
                 ->name('admin.applications.edit');
+            Route::get('/applications/{application}/files', [\App\Http\Controllers\AdminApplicationFileController::class, 'index'])
+                ->middleware('can:'.AdminPermission::ApplicationsUpdate->value)
+                ->name('admin.applications.files.index');
+            Route::post('/applications/{application}/files', [\App\Http\Controllers\AdminApplicationFileController::class, 'store'])
+                ->middleware('can:'.AdminPermission::ApplicationsUpdate->value)
+                ->name('admin.applications.files.store');
+            Route::patch('/applications/{application}/files/{file}', [\App\Http\Controllers\AdminApplicationFileController::class, 'update'])
+                ->middleware('can:'.AdminPermission::ApplicationsUpdate->value)
+                ->name('admin.applications.files.update');
+            Route::delete('/applications/{application}/files/{file}', [\App\Http\Controllers\AdminApplicationFileController::class, 'destroy'])
+                ->middleware('can:'.AdminPermission::ApplicationsUpdate->value)
+                ->name('admin.applications.files.destroy');
+            Route::get('/applications/{application}/files/{file}/download', [\App\Http\Controllers\AdminApplicationFileController::class, 'download'])
+                ->middleware('can:'.AdminPermission::ApplicationsUpdate->value)
+                ->name('admin.applications.files.download');
             Route::get('/applications/{application}/peer-presence', [AdminApplicationController::class, 'peerPresence'])
                 ->middleware('can:'.AdminPermission::ApplicationsUpdate->value)
                 ->name('admin.applications.peer-presence');
