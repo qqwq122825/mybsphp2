@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Applications\ApplicationCredentialService;
 use App\Audit\AuditEvent;
 use App\Audit\AuditLogger;
 use App\Models\Application;
@@ -28,7 +29,8 @@ final class AdminApplicationFileController extends Controller
         return [
             'action' => route('admin.applications.files.store', $parameters), 'csrf' => csrf_token(),
             'list_url' => route('admin.applications.files.index', $parameters),
-            'api_url' => url('/api/v2/software/'.$application->code.'/file'),
+            'api_url' => app(ApplicationCredentialService::class)->serverAddress($application),
+            'api_name' => 'file.get',
             'rows' => $rows->getCollection()->map(fn (ApplicationFile $file): array => [
                 ...$file->only(['public_id', 'original_name', 'size', 'sha256', 'enabled']),
                 'updated_at' => $file->updated_at->setTimezone('Asia/Shanghai')->format('Y-m-d H:i:s'),

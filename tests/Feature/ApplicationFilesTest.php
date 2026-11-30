@@ -11,13 +11,21 @@ use App\Models\Application;
 use App\Models\ApplicationAccount;
 use App\Models\ApplicationClientSession;
 use App\Models\ApplicationFile;
+use App\Models\ClientSecurityEvent;
+use App\Models\ClientSecuritySubjectState;
+use App\Models\GlobalSecurityBlock;
 use App\Models\Role;
+use App\Security\ClientSecurityReportService;
+use App\Security\DeviceSecurityStateService;
 use App\Sessions\ClientSessionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Tests\TestCase;
@@ -98,9 +106,22 @@ class ApplicationFilesTest extends TestCase
      */
     private function metadata(array $changes = [], string $code = '1002'): TestResponse
     {
-        return $this->postJson('/api/v2/software/'.$code.'/file', array_replace([
-            'BSphpSeSsL' => $this->handle, 'device_id' => 'test-device',
-        ], $changes));
+        $software = app(ApplicationCredentialService::class)->ensure(Application::query()->where('code', $code)->sole());
+        $cipher = app(HybridPacketCipher::class);
+        $packet = $cipher->sealRequestWithContext($software, http_build_query(array_replace([
+            'api' => 'file.get', 'BSphpSeSsL' => $this->handle, 'key' => 'test-device',
+        ], $changes)));
+        $wire = $this->postJson('/AppEn.php?appid='.$software->code.'&md5='.$software->gateway_token, $packet['envelope']);
+        if ($wire->getStatusCode() !== 200 || $wire->json('ok') === false) {
+            return $wire;
+        }
+        // Normalize ONLY the decrypted successful body for shared metadata assertions below.
+        $plain = $cipher->openResponse($wire->json(), $packet['session_key'], $packet['request_nonce']);
+        $this->assertStringStartsWith('01|', $plain);
+
+        return TestResponse::fromBaseResponse(new Response(json_encode([
+            'data' => json_decode(substr($plain, 3), true, 512, JSON_THROW_ON_ERROR),
+        ], JSON_THROW_ON_ERROR), 200, ['Content-Type' => 'application/json']));
     }
 
     public function test_fixed_api_and_upload_form_have_no_user_file_key_or_version(): void
@@ -110,8 +131,9 @@ class ApplicationFilesTest extends TestCase
             ->assertSee('data-config-tab="files"', false)->assertSee('data-default-config-tab="files"', false)->getContent();
         $this->assertStringNotContainsString('name="file_key"', $html);
         $this->assertStringNotContainsString('name="version"', $html);
-        $this->getJson($this->endpoint())->assertOk()->assertJsonPath('api_url', url('/api/v2/software/1002/file'));
-        $this->metadata()->assertNotFound();
+        $this->getJson($this->endpoint())->assertOk()->assertJsonPath('api_url', app(ApplicationCredentialService::class)->serverAddress($this->software->refresh()))
+            ->assertJsonPath('api_name', 'file.get');
+        $this->metadata()->assertOk()->assertJsonPath('ok', false)->assertJsonPath('error.code', 'FILE_NOT_FOUND');
     }
 
     public function test_first_file_auto_activates_and_extensionless_binary_is_unchanged(): void
@@ -163,13 +185,13 @@ class ApplicationFilesTest extends TestCase
         $action = $this->endpoint().'/'.$first->public_id;
         $url = $this->metadata()->assertOk()->json('data.download_url');
         $this->patchJson($action, ['enabled' => false])->assertOk();
-        $this->metadata()->assertNotFound();
+        $this->metadata()->assertOk()->assertJsonPath('ok', false)->assertJsonPath('error.code', 'FILE_NOT_FOUND');
         $this->getJson($url)->assertNotFound();
         $this->upload('C')->assertOk()->assertJsonPath('rows.0.enabled', false);
-        $this->metadata()->assertNotFound();
+        $this->metadata()->assertOk()->assertJsonPath('ok', false)->assertJsonPath('error.code', 'FILE_NOT_FOUND');
         $this->patchJson($action, ['enabled' => true])->assertOk();
         $this->deleteJson($action)->assertOk();
-        $this->metadata()->assertNotFound();
+        $this->metadata()->assertOk()->assertJsonPath('ok', false)->assertJsonPath('error.code', 'FILE_NOT_FOUND');
         Storage::disk('local')->assertMissing($first->path);
         $this->assertDatabaseCount('application_files', 2);
     }
@@ -212,9 +234,9 @@ class ApplicationFilesTest extends TestCase
     public function test_unbound_session_wrong_device_and_malformed_requests_are_rejected(): void
     {
         $this->metadata(['BSphpSeSsL' => app(ClientSessionService::class)->issueHandle()])->assertUnauthorized();
-        $this->metadata(['device_id' => 'wrong'])->assertUnauthorized();
-        $this->metadata(['device_id' => ''])->assertUnprocessable();
-        $this->metadata(['BSphpSeSsL' => []])->assertUnprocessable();
+        $this->metadata(['key' => 'wrong'])->assertUnauthorized();
+        $this->metadata(['key' => ''])->assertUnauthorized();
+        $this->metadata(['BSphpSeSsL' => []])->assertUnauthorized();
     }
 
     public function test_frozen_expired_and_timed_out_sessions_are_rejected(): void
@@ -241,7 +263,7 @@ class ApplicationFilesTest extends TestCase
         $this->getJson($url)->assertForbidden();
         $this->software->update(['status' => 'active']);
         Storage::disk('local')->delete(ApplicationFile::query()->sole()->path);
-        $this->metadata()->assertNotFound();
+        $this->metadata()->assertOk()->assertJsonPath('ok', false)->assertJsonPath('error.code', 'FILE_NOT_FOUND');
         $this->getJson($url)->assertNotFound();
     }
 
@@ -251,7 +273,7 @@ class ApplicationFilesTest extends TestCase
         $this->upload();
         $url = $this->metadata()->assertOk()->json('data.download_url');
         $this->getJson($url.'&tamper=1')->assertForbidden();
-        $this->travel(6)->minutes();
+        $this->travel(6)->seconds();
         $this->getJson($url)->assertForbidden();
     }
 
@@ -286,5 +308,229 @@ class ApplicationFilesTest extends TestCase
         $this->assertSame(1, ApplicationFile::query()->where('application_id', $this->software->id)->where('enabled', true)->count());
         $this->assertSame(1, ApplicationFile::query()->where('application_id', $other->id)->where('enabled', true)->count());
         $this->metadata()->assertOk()->assertJsonPath('data.sha256', hash('sha256', 'B'));
+    }
+
+    public function test_separate_json_post_file_routes_are_removed(): void
+    {
+        $this->login();
+        $this->upload()->assertOk();
+        foreach (['/api/v2/software/1002/file', '/api/v2/software/1002/files/update'] as $path) {
+            $this->postJson($path, ['BSphpSeSsL' => $this->handle, 'device_id' => 'test-device'])->assertNotFound();
+            $this->getJson($path)->assertNotFound();
+        }
+        $this->metadata()->assertOk();
+    }
+
+    public function test_download_is_single_use_and_reissue_creates_an_independent_ticket(): void
+    {
+        $this->login();
+        $this->upload('one-use');
+        $first = $this->metadata()->assertOk()->json('data.download_url');
+        $second = $this->metadata()->assertOk()->json('data.download_url');
+        $this->assertNotSame($first, $second);
+        $this->get($first)->assertOk()->assertDownload('MyApp');
+        Cache::flush();
+        $this->getJson($first)->assertStatus(410)->assertJsonPath('error.code', 'FILE_DOWNLOAD_USED');
+        $this->get($second)->assertOk();
+        $this->getJson($second)->assertStatus(410);
+        $this->assertSame(2, DB::table('application_file_downloads')->whereNotNull('consumed_at')->count());
+    }
+
+    public function test_same_ip_required_and_wrong_ip_does_not_consume_ticket(): void
+    {
+        $this->login();
+        $this->upload();
+        $url = $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.10'])->metadata()->assertOk()->json('data.download_url');
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.10'])->getJson($url)
+            ->assertForbidden()->assertJsonPath('error.code', 'FILE_DOWNLOAD_IP_MISMATCH');
+        $this->assertSame(0, DB::table('application_file_downloads')->whereNotNull('consumed_at')->count());
+        $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.10'])->get($url)->assertOk();
+    }
+
+    public function test_five_second_start_window_and_exact_expiry_boundary(): void
+    {
+        $this->freezeSecond();
+        $this->login();
+        $this->upload();
+        $meta = $this->metadata()->assertOk()->json('data');
+        $this->assertSame(now()->addSeconds(5)->utc()->toISOString(), $meta['expires_at']);
+        $this->travel(4)->seconds();
+        $this->get($meta['download_url'])->assertOk();
+        $fresh = $this->metadata()->assertOk()->json('data.download_url');
+        $this->travel(5)->seconds();
+        $this->getJson($fresh)->assertStatus(410);
+        $this->travel(1)->seconds();
+        $this->getJson($fresh)->assertForbidden();
+    }
+
+    public function test_head_range_and_tamper_do_not_consume_ticket(): void
+    {
+        $this->login();
+        $this->upload();
+        $url = $this->metadata()->assertOk()->json('data.download_url');
+        $this->head($url)->assertStatus(405);
+        $this->getJson($url, ['Range' => 'bytes=0-3'])->assertStatus(416);
+        $this->getJson($url.'&tamper=1')->assertForbidden();
+        $this->get($url)->assertOk();
+    }
+
+    public function test_forwarded_ip_uses_existing_login_resolver_without_new_proxy_configuration(): void
+    {
+        $this->login();
+        $this->upload();
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.2'])->withHeader('X-Forwarded-For', '192.0.2.10');
+        $url = $this->metadata()->assertOk()->json('data.download_url');
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.3'])->get($url)->assertOk();
+    }
+
+    public function test_existing_login_ip_resolver_still_rejects_changed_forwarded_ip(): void
+    {
+        $this->login();
+        $this->upload();
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.2'])->withHeader('X-Forwarded-For', '192.0.2.10');
+        $url = $this->metadata()->assertOk()->json('data.download_url');
+        $this->withHeader('X-Forwarded-For', '198.51.100.10')->getJson($url)
+            ->assertForbidden()->assertJsonPath('error.code', 'FILE_DOWNLOAD_IP_MISMATCH');
+        $this->withHeader('X-Forwarded-For', '192.0.2.10')->get($url)->assertOk();
+    }
+
+    public function test_equivalent_ipv6_spelling_has_the_same_identity(): void
+    {
+        $this->login();
+        $this->upload();
+        $url = $this->withServerVariables(['REMOTE_ADDR' => '2001:db8::1'])->metadata()->assertOk()->json('data.download_url');
+        $this->withServerVariables(['REMOTE_ADDR' => '2001:0db8:0000:0000:0000:0000:0000:0001'])->get($url)->assertOk();
+    }
+
+    /** @return list<array{string}> */
+    public static function blockTypes(): array
+    {
+        return [['global'], ['application'], ['service']];
+    }
+
+    #[DataProvider('blockTypes')]
+    public function test_blacklist_is_rechecked_by_download_before_any_other_request(string $type): void
+    {
+        $this->login();
+        $this->upload();
+        $url = $this->metadata()->assertOk()->json('data.download_url');
+        if ($type === 'global') {
+            GlobalSecurityBlock::rememberDevice('test-device', 'ADMIN_BLOCK', 'local fixture');
+        } elseif ($type === 'application') {
+            ClientSecuritySubjectState::query()->create([
+                'application_id' => $this->software->id, 'device_hash' => hash('sha256', 'test-device'),
+                'status' => 'blocked', 'risk_score' => 100, 'reason_code' => 'ADMIN_BLOCK', 'blocked_until' => null,
+            ]);
+        } else {
+            app(DeviceSecurityStateService::class)->block($this->software, 'test-device', 'ADMIN_BLOCK', 'local fixture');
+        }
+        $this->getJson($url)->assertUnauthorized()->assertJsonPath('error.code', 'FILE_SESSION_INVALID');
+        $this->assertSame('security_blocked', ApplicationClientSession::query()->sole()->status);
+        $this->metadata()->assertUnauthorized()->assertJsonMissingPath('data.download_url');
+        $this->assertSame(0, DB::table('application_file_downloads')->whereNotNull('consumed_at')->count());
+    }
+
+    public function test_appapi_metadata_alone_checks_blacklist(): void
+    {
+        $this->login();
+        $this->upload();
+        GlobalSecurityBlock::rememberDevice('test-device', 'ADMIN_BLOCK', 'local fixture');
+        $this->metadata()->assertUnauthorized()->assertJsonPath('error.code', 'FILE_SESSION_INVALID');
+        $this->assertSame('security_blocked', ApplicationClientSession::query()->sole()->status);
+        $this->assertSame(0, DB::table('application_file_downloads')->count());
+    }
+
+    public function test_compact_v3_builtin_appapi_still_returns_a_decryptable_file_response(): void
+    {
+        $this->login();
+        $this->upload();
+        $software = app(ApplicationCredentialService::class)->ensure($this->software);
+        $cipher = app(HybridPacketCipher::class);
+        $packet = $cipher->sealRequestWithContext($software, http_build_query([
+            'api' => 'file.get', 'BSphpSeSsL' => $this->handle, 'key' => 'test-device',
+        ]));
+        $e = $packet['envelope'];
+        $wire = $this->postJson('/AppEn.php?appid='.$software->code.'&md5='.$software->gateway_token,
+            [3, $e['ts'], $e['nonce'], $e['ek'], $e['iv'], $e['data'], $e['mac'], $e['auth']])->assertOk()->json();
+        $this->assertSame(3, $wire[0]);
+        $plain = $cipher->openResponse([
+            'v' => 2, 'alg' => HybridPacketCipher::ALGORITHM, 'direction' => 'response',
+            'ts' => $wire[1], 'nonce' => $wire[2], 'request_nonce' => $wire[3],
+            'iv' => $wire[4], 'data' => $wire[5], 'mac' => $wire[6],
+        ], $packet['session_key'], $packet['request_nonce']);
+        $this->assertStringStartsWith('01|', $plain);
+        $data = json_decode(substr($plain, 3), true, 512, JSON_THROW_ON_ERROR);
+        $this->get($data['download_url'])->assertOk();
+        $this->getJson($data['download_url'])->assertStatus(410);
+    }
+
+    /** @param array<string, mixed> $parameters */
+    private function securityExchange(array $parameters): string
+    {
+        $software = app(ApplicationCredentialService::class)->ensure($this->software);
+        $cipher = app(HybridPacketCipher::class);
+        $packet = $cipher->sealRequestWithContext($software, http_build_query([
+            'BSphpSeSsL' => $this->handle, 'key' => 'test-device', ...$parameters,
+        ]));
+        $wire = $this->postJson('/AppEn.php?appid='.$software->code.'&md5='.$software->gateway_token, $packet['envelope'])->assertOk();
+
+        return $cipher->openResponse($wire->json(), $packet['session_key'], $packet['request_nonce']);
+    }
+
+    public function test_crc_heartbeat_blocks_new_metadata_and_previously_issued_url(): void
+    {
+        $this->software->riskPolicy()->create(['enabled' => false, 'security_report_mode' => 'enforce']);
+        $this->login();
+        $this->upload();
+        $url = $this->metadata()->assertOk()->json('data.download_url');
+        $heartbeat = $this->securityExchange(['api' => 'timeout.lg', 'ih' => '{"cm":1}']);
+        $this->assertStringStartsWith('5026|', $heartbeat);
+        $this->assertSame('security_blocked', ApplicationClientSession::query()->sole()->status);
+        $this->assertSame('CRC', ClientSecurityEvent::query()->sole()->event_code);
+        $this->assertSame('heartbeat.ih', ClientSecurityEvent::query()->sole()->evidence['source']);
+        $this->metadata()->assertUnauthorized()->assertJsonMissingPath('data.download_url');
+        $this->getJson($url)->assertUnauthorized()->assertJsonPath('error.code', 'FILE_SESSION_INVALID');
+        $this->assertSame(0, DB::table('application_file_downloads')->whereNotNull('consumed_at')->count());
+    }
+
+    public function test_crc_security_report_blocks_metadata_and_issued_url(): void
+    {
+        $this->software->riskPolicy()->create(['enabled' => false, 'security_report_mode' => 'enforce']);
+        $this->login();
+        $this->upload();
+        $url = $this->metadata()->assertOk()->json('data.download_url');
+        $token = app(ClientSecurityReportService::class)->rotateToken($this->software, $this->handle);
+        $ack = $this->securityExchange([
+            'api' => 'security.report', 'report_token' => $token,
+            'event_id' => 'files-crc-report-0001', 'event_code' => 'CRC', 'evidence' => '{"kind":"text","cm":1}',
+        ]);
+        $this->assertStringStartsWith('01|accepted|', $ack);
+        $this->assertStringEndsWith('|freeze', $ack);
+        $this->assertSame('security_blocked', ApplicationClientSession::query()->sole()->status);
+        $this->metadata()->assertUnauthorized()->assertJsonMissingPath('data.download_url');
+        $this->getJson($url)->assertUnauthorized();
+    }
+
+    public function test_clean_crc_heartbeat_keeps_file_access_working(): void
+    {
+        $this->software->riskPolicy()->create(['enabled' => false, 'security_report_mode' => 'enforce']);
+        $this->login();
+        $this->upload();
+        $this->assertStringStartsWith('5031|', $this->securityExchange(['api' => 'timeout.lg', 'ih' => '{"cm":0}']));
+        $url = $this->metadata()->assertOk()->json('data.download_url');
+        $this->get($url)->assertOk();
+        $this->assertSame('active', ApplicationClientSession::query()->sole()->status);
+    }
+
+    public function test_crc_observe_policy_is_not_silently_changed_to_enforce(): void
+    {
+        $this->software->riskPolicy()->create(['enabled' => false, 'security_report_mode' => 'observe']);
+        $this->login();
+        $this->upload();
+        $this->assertStringStartsWith('5031|', $this->securityExchange(['api' => 'timeout.lg', 'ih' => '{"cm":1}']));
+        $this->assertSame('observe', ClientSecurityEvent::query()->sole()->action);
+        $url = $this->metadata()->assertOk()->json('data.download_url');
+        $this->get($url)->assertOk();
+        $this->assertSame('active', ApplicationClientSession::query()->sole()->status);
     }
 }

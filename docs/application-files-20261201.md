@@ -11,32 +11,37 @@
 - 文件存储在 `storage/app/private/application-files/`，单文件上限 100 MB。后台操作使用现有软件修改权限、CSRF 与审计日志。
 - 旧版同一软件若有多个启用文件，升级迁移会只保留其中最后上传的一份为启用，其余文件保留、停用。
 
-## 每个软件自带固定 API
+## 内置 App API：只走 AppEn
 
-软件代号为 `1002` 时，后台显示的接口是：
+文件申请统一使用现有软件 AppEn 地址（后台文件管理页可复制），不再提供独立的 JSON POST 文件元信息接口。旧 `/api/v2/software/{code}/file` 与 `/files/{fileKey}` 返回 404；不要把这些地址改成 GET。
 
-```http
-POST /api/v2/software/1002/file
-Content-Type: application/json
-
-{"BSphpSeSsL":"SESSION","device_id":"DEVICE"}
-```
-
-不传文件名、文件标识或文件 ID。后台当前启用哪份，接口就返回哪份。
-
-现有 AppEn 加密入口也保持不变，加密前参数简化为：
+加密前业务参数（字段名沿用软件通信配置，以下为默认 api/key）：
 
 ```text
 api=file.get&BSphpSeSsL=SESSION&key=DEVICE
 ```
 
-沿用现有 AppEn 封包/解密。成功正文为 `01|{JSON}`，只在第一个 `|` 处分割。JSON 接口 `data` 和该 JSON 都只有：`name`、`size`（字节）、`sha256`、`download_url`、`expires_at`（UTC）。
+沿用现有 AppEn 封包、加密、验签、解密和 HTTP 传输方式，每次使用新 nonce。必须先完成登录绑定；仅申请 BSphpSeSsL.in 不算登录。不重复传卡密、不传文件名或 file_key。
 
-下载地址每次自动签发，有效期 5 分钟。客户端请求地址固定，后台切换文件无需改客户端。拿到地址后进行 GET，下载完成自行比对 SHA-256。
+成功解密正文为 `01|{JSON}`，只在第一个 `|` 处分割。JSON 字段为 `name`、`size`（字节）、`sha256`、`download_url`、`expires_at`（UTC）。失败可能直接返回普通 JSON `ok:false/error`，包括 HTTP 200 下的业务失败（如 FILE_NOT_FOUND，business_status=404）；必须同时检查 HTTP 状态和 ok:false，再决定解密。
 
-必须完成卡密/账号登录绑定；仅获取 `BSphpSeSsL.in` 标记不足以下载。软件关闭、会话超时/撤销、错误设备、授权过期等均拒绝。下载时再次校验签名、会话和启用状态，切换后旧文件地址不可下载；切回原文件后，原地址若仍在有效期内可再次使用。地址是短期凭据，请勿公开或写入普通日志，部署必须使用 HTTPS。
+### 一次性下载
 
-为兼容既有接入，旧 `/files/{fileKey}` 路由保留，但只能读取当前启用且标识匹配的文件；新客户端统一使用上述固定接口，不需要这个内部字段。登录返回格式及 a[2] 不变。
+每次调用 file.get 签发独立 download_url，有效期 5 秒，绑定申请时 IP。只能同一 IP 在签发后 5 秒内开始 GET；5 秒是请求开始窗口，不要求整个文件在 5 秒内传完。IP 不符返回 403 / FILE_DOWNLOAD_IP_MISMATCH，不消费票据。客户端普通 GET 获取原文件二进制，然后比对 SHA-256。首个通过签名、授权、黑名单及文件状态检查的 GET，在传输前通过数据库条件 UPDATE 原子领取；重复或并发请求只有一人能领取，其余返回 HTTP 410 / FILE_DOWNLOAD_USED。消费记录不依赖缓存，清缓存或重启不会恢复已用链接。上线前签发的旧链接无票据，也不能使用。
+
+一次指一次领取尝试，不代表保证完整收到文件：断网或下载中断必须重新调用 file.get；不支持 Range/断点续传（416），HEAD 返回 405，二者均不消耗票据。未使用票据到期失效，签名过期返回 403。客户端不得预取链接。
+
+软件关闭、会话超时/撤销、设备拉黑或授权过期均拒绝。后台切换文件后旧文件链接不可用。单次领取只能防重复，不防链接泄漏后的抢先领取，不阻止已下载文件被复制；不得宣称完整防转用。使用 HTTPS，不记录完整链接或会话。
+
+后台上传、启停、删除及管理员下载保持原有接口和权限。AppEn 本身依旧使用现有 HTTP POST 封包，不是取消所有 POST。
+
+### 沿用登录 IP 与心跳/CRC 处置
+
+IP 统一沿用登录和心跳现有的 `$request->ip()` 解析规则；不再增加 FILE_DOWNLOAD_TRUSTED_PROXIES 或文件专用代理配置。仍校验申请地址和随后的 GET 所解析 IP 一致，不新增登录 IP 持久绑定字段。现有全站代理头可信边界不变，因此这不是可靠的设备身份证明；同 NAT 或可伪造代理头场景不能宣称完整防转用。
+
+文件申请和下载均复用 ClientSessionService::heartbeat：CRC 心跳或 security.report 在现有 enforce 处置模式下将设备/会话标记为 blocked/security_blocked 后，新的 file.get 返回 401 且无 download_url，已签发链接也返回 401 且不返回文件。不会另造 CRC 协议，也不替客户端重新扫描。observe 模式仍只记录，不暗改为自动拦截；尚未上报/尚未处置的异常无法凭空得知，不能宣称“每次下载都证明 CRC 正常”。
+
+保留签发后 5 秒开始窗口和数据库原子单次领取。一次性链接不能阻止已下载文件被复制。
 
 ## 部署
 
@@ -50,4 +55,4 @@ php artisan optimize:clear
 
 确保 storage 可写。若需要上传接近 100 MB 的文件，PHP 可配置 `upload_max_filesize=100M`、`post_max_size=110M`，Nginx `client_max_body_size 110m`，并检查上游代理限制。无需公开私有目录、无需 storage:link。
 
-回滚脚本只恢复源代码/构建产物，不修改生产数据库或上传文件。测试使用内存 SQLite，未操作原工程数据库。
+回滚脚本只恢复源代码/构建产物，不修改生产数据库或上传文件。新增 application_file_downloads 迁移用于一次性票据；历史上传文件不变。测试使用内存 SQLite，未操作原工程数据库。
