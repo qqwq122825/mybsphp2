@@ -28,9 +28,9 @@ final class AdminApplicationFileController extends Controller
         return [
             'action' => route('admin.applications.files.store', $parameters), 'csrf' => csrf_token(),
             'list_url' => route('admin.applications.files.index', $parameters),
-            'api_url' => url('/api/v2/software/'.$application->code.'/files/FILE_KEY'),
+            'api_url' => url('/api/v2/software/'.$application->code.'/file'),
             'rows' => $rows->getCollection()->map(fn (ApplicationFile $file): array => [
-                ...$file->only(['public_id', 'file_key', 'version', 'original_name', 'size', 'sha256', 'enabled']),
+                ...$file->only(['public_id', 'original_name', 'size', 'sha256', 'enabled']),
                 'updated_at' => $file->updated_at->setTimezone('Asia/Shanghai')->format('Y-m-d H:i:s'),
                 'action' => route('admin.applications.files.update', [...$parameters, 'file' => $file]),
                 'download_url' => route('admin.applications.files.download', [...$parameters, 'file' => $file]),
@@ -47,9 +47,6 @@ final class AdminApplicationFileController extends Controller
     public function store(Request $request, string $adminPath, Application $application): JsonResponse|RedirectResponse
     {
         $data = $this->validateInput($request, [
-            'file_key' => ['required', 'string', 'max:64', 'regex:/^[A-Za-z0-9_-]+$/'],
-            'version' => ['nullable', 'string', 'max:64'],
-            'enabled' => ['required', 'boolean'],
             'file' => ['required', 'file', 'max:102400'],
         ]);
         if ($data instanceof JsonResponse) {
@@ -59,30 +56,26 @@ final class AdminApplicationFileController extends Controller
         $path = 'application-files/'.$application->public_id.'/'.Str::uuid().'.bin';
         abort_unless(Storage::disk('local')->putFileAs(dirname($path), $upload, basename($path)), 500, '文件保存失败。');
         try {
-            // Serialize uploads/deletes within this software, including first-time duplicate keys.
-            [$file, $oldPath] = DB::transaction(function () use ($application, $data, $upload, $path): array {
+            // Serialize uploads and active-file changes within this software.
+            $file = DB::transaction(function () use ($application, $upload, $path): ApplicationFile {
                 Application::query()->whereKey($application->id)->lockForUpdate()->firstOrFail();
-                $file = ApplicationFile::query()->firstOrNew(['application_id' => $application->id, 'file_key' => $data['file_key']]);
-                $oldPath = $file->path;
-                $file->fill([
-                    'public_id' => $file->public_id ?? (string) Str::ulid(), 'version' => $data['version'] ?? null,
+                $firstFile = ! ApplicationFile::query()->where('application_id', $application->id)->exists();
+
+                return ApplicationFile::query()->create([
+                    'application_id' => $application->id, 'file_key' => (string) Str::ulid(),
+                    'public_id' => (string) Str::ulid(), 'version' => null,
                     'original_name' => mb_substr(preg_replace('/[\x00-\x1f\x7f]/u', '', basename(str_replace('\\', '/', $upload->getClientOriginalName()))), 0, 200) ?: 'download.bin',
                     'path' => $path, 'size' => $upload->getSize(), 'sha256' => hash_file('sha256', $upload->getRealPath()),
-                    'enabled' => $data['enabled'],
-                ])->save();
-
-                return [$file, $oldPath];
+                    'enabled' => $firstFile,
+                ]);
             });
         } catch (Throwable $exception) {
             Storage::disk('local')->delete($path);
             throw $exception;
         }
-        if ($oldPath) {
-            Storage::disk('local')->delete($oldPath);
-        }
         $this->audit($request, $application, $file, 'application.file_uploaded');
 
-        return $this->result($request, $adminPath, $application, '文件已上传；相同文件标识会替换旧文件。');
+        return $this->result($request, $adminPath, $application, '文件已上传。首个文件自动启用，后续文件请在列表中选择启用。');
     }
 
     public function update(Request $request, string $adminPath, Application $application, ApplicationFile $file): JsonResponse|RedirectResponse
@@ -92,7 +85,17 @@ final class AdminApplicationFileController extends Controller
         if ($data instanceof JsonResponse) {
             return $data;
         }
-        $file->update($data);
+        $file = DB::transaction(function () use ($application, $file, $data): ApplicationFile {
+            Application::query()->whereKey($application->id)->lockForUpdate()->firstOrFail();
+            $current = ApplicationFile::query()->whereKey($file->id)->where('application_id', $application->id)->firstOrFail();
+            if ($data['enabled']) {
+                ApplicationFile::query()->where('application_id', $application->id)->where('id', '!=', $current->id)
+                    ->where('enabled', true)->update(['enabled' => false]);
+            }
+            $current->update($data);
+
+            return $current;
+        });
         $this->audit($request, $application, $file, 'application.file_status_updated');
 
         return $this->result($request, $adminPath, $application, '文件状态已更新。');

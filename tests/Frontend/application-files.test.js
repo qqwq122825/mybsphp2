@@ -6,7 +6,7 @@ import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc';
 import { readSoftwareForm, formSubmission } from '../../resources/js/admin-ui/read-software.js';
 
 test('file manager keeps uploads and CSRF outside the software settings form', () => {
-    const files = { action: '/admin/applications/app/files', csrf: 'csrf', api_url: '/api/v2/software/1002/files/FILE_KEY', rows: [], page: 1, total: 0, per_page: 20 };
+    const files = { action: '/admin/applications/app/files', csrf: 'csrf', api_url: '/api/v2/software/1002/file', rows: [], page: 1, total: 0, per_page: 20 };
     const dom = new JSDOM(`<main data-element-config><div data-config-form data-default-config-tab="files"><button data-config-tab="files"><strong>文件管理</strong></button><form action="/admin/applications/app" method="post"><input name="_token" type="hidden" value="csrf"><input name="_method" type="hidden" value="PUT"></form><section data-config-panel="files"><script type="application/json" data-application-files-config>${JSON.stringify(files)}</script><form method="post" enctype="multipart/form-data" action="${files.action}"><input type="file" name="file"><input name="file_key" value="update"></form></section></div></main>`, { url: 'https://license.example' });
     const page = readSoftwareForm(dom.window.document.querySelector('main'));
     assert.deepEqual(page.files, files);
@@ -33,4 +33,14 @@ test('file tab hides the unrelated save button in both form implementations', ()
     const native = readFileSync(new URL('../../public/assets/js/mybsphp.js', import.meta.url), 'utf8');
     assert.match(form, /!\['proxy', 'files'\]\.includes\(activeTab\)/);
     assert.match(native, /\['proxy', 'files'\]\.includes\(name\)/);
+});
+
+test('default-file upload has no manual identifiers and retains only file input', () => {
+    const source = readFileSync(new URL('../../resources/js/admin-ui/FileManager.vue', import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /v-model="fileKey"|v-model="version"|v-model="enabled"|@click="replace/);
+    assert.match(source, /body\.append\('file', file\)/);
+    assert.doesNotMatch(source, /body\.append\('file_key'|body\.append\('version'|body\.append\('enabled'/);
+    assert.match(source, /启用此文件/);
+    const blade = readFileSync(new URL('../../resources/views/admin/applications/files.blade.php', import.meta.url), 'utf8');
+    assert.doesNotMatch(blade, /name="file_key"|name="version"/);
 });

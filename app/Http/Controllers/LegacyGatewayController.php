@@ -164,7 +164,7 @@ final class LegacyGatewayController extends Controller
                 $result = ['legacy_response' => $clientSessions->issueHandle($sessionHandle)];
             } elseif ($api === 'file.get') {
                 $metadata = app(\App\Files\ApplicationFileService::class)->metadata(
-                    $application, $this->firstParameter($parameters, ['file_key']), $sessionHandle, $device,
+                    $application, '', $sessionHandle, $device,
                 );
                 $result = ['legacy_response' => '01|'.json_encode($metadata, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
             } elseif ($api === 'security.report') {

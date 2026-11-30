@@ -37,3 +37,7 @@ Route::post('/v2/software/{application:code}/files/{fileKey}', [\App\Http\Contro
     ->middleware(['client.enabled', 'throttle:60,1'])->where('fileKey', '[A-Za-z0-9_-]{1,64}');
 Route::get('/v2/apps/{application}/files/{file}/download', [\App\Http\Controllers\ClientFileController::class, 'download'])
     ->middleware(['client.enabled', 'signed', 'throttle:60,1'])->name('client.files.download');
+
+// One stable current-file endpoint per software. Clients never choose a filename or storage key.
+Route::post('/v2/software/{application:code}/file', [\App\Http\Controllers\ClientFileController::class, 'current'])
+    ->middleware(['client.enabled', 'throttle:60,1']);
