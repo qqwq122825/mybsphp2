@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Applications\ApplicationCredentialService;
 use App\Audit\AuditEvent;
 use App\Audit\AuditLogger;
+use App\Files\MachOReleaseMetadata;
 use App\Models\Application;
 use App\Models\ApplicationFile;
 use Illuminate\Http\JsonResponse;
@@ -32,7 +33,8 @@ final class AdminApplicationFileController extends Controller
             'api_url' => app(ApplicationCredentialService::class)->serverAddress($application),
             'api_name' => 'file.get',
             'rows' => $rows->getCollection()->map(fn (ApplicationFile $file): array => [
-                ...$file->only(['public_id', 'original_name', 'size', 'sha256', 'enabled']),
+                ...$file->only(['public_id', 'original_name', 'size', 'sha256', 'enabled', 'force_update']),
+                'release' => app(MachOReleaseMetadata::class)->read(Storage::disk('local')->path($file->path)),
                 'updated_at' => $file->updated_at->setTimezone('Asia/Shanghai')->format('Y-m-d H:i:s'),
                 'action' => route('admin.applications.files.update', [...$parameters, 'file' => $file]),
                 'download_url' => route('admin.applications.files.download', [...$parameters, 'file' => $file]),
@@ -68,7 +70,7 @@ final class AdminApplicationFileController extends Controller
                     'public_id' => (string) Str::ulid(), 'version' => null,
                     'original_name' => mb_substr(preg_replace('/[\x00-\x1f\x7f]/u', '', basename(str_replace('\\', '/', $upload->getClientOriginalName()))), 0, 200) ?: 'download.bin',
                     'path' => $path, 'size' => $upload->getSize(), 'sha256' => hash_file('sha256', $upload->getRealPath()),
-                    'enabled' => $firstFile,
+                    'enabled' => $firstFile, 'force_update' => false,
                 ]);
             });
         } catch (Throwable $exception) {
@@ -83,14 +85,17 @@ final class AdminApplicationFileController extends Controller
     public function update(Request $request, string $adminPath, Application $application, ApplicationFile $file): JsonResponse|RedirectResponse
     {
         abort_unless($file->application_id === $application->id, 404);
-        $data = $this->validateInput($request, ['enabled' => ['required', 'boolean']]);
+        $data = $this->validateInput($request, [
+            'enabled' => ['required_without:force_update', 'boolean'],
+            'force_update' => ['required_without:enabled', 'boolean'],
+        ]);
         if ($data instanceof JsonResponse) {
             return $data;
         }
         $file = DB::transaction(function () use ($application, $file, $data): ApplicationFile {
             Application::query()->whereKey($application->id)->lockForUpdate()->firstOrFail();
             $current = ApplicationFile::query()->whereKey($file->id)->where('application_id', $application->id)->firstOrFail();
-            if ($data['enabled']) {
+            if ($data['enabled'] ?? false) {
                 ApplicationFile::query()->where('application_id', $application->id)->where('id', '!=', $current->id)
                     ->where('enabled', true)->update(['enabled' => false]);
             }
@@ -152,7 +157,7 @@ final class AdminApplicationFileController extends Controller
     {
         app(AuditLogger::class)->record(new AuditEvent(
             action: $action, targetType: 'application_file', targetId: $file->public_id,
-            applicationId: (int) $application->id, after: $file->only(['file_key', 'version', 'sha256', 'size', 'enabled']),
+            applicationId: (int) $application->id, after: $file->only(['file_key', 'version', 'sha256', 'size', 'enabled', 'force_update']),
         ), $request);
     }
 }

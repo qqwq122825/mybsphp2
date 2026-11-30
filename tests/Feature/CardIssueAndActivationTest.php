@@ -59,7 +59,7 @@ class CardIssueAndActivationTest extends TestCase
         $this->assertSame('2099-12-31T23:59:59+08:00', $fields[6]);
         $this->assertSame('MASTER-DEVICE-01', $fields[8]);
         $this->assertSame($handle, $fields[9]);
-        $this->assertSame(0x100000, app(DailyVerificationCodec::class)->decryptUInt32($fields[2]));
+        $this->assertSame('', $fields[2]);
 
         $this->assertDatabaseHas('application_client_sessions', [
             'application_id' => $application->getKey(),
@@ -393,7 +393,7 @@ class CardIssueAndActivationTest extends TestCase
             ->assertJsonPath('data.application.code', $application->code)
             ->assertJsonPath('data.card.status', 'active')
             ->assertJsonPath('data.appsafecode', 'SAFE-123')
-            ->assertJsonPath('data.payload', '0x100000');
+            ->assertJsonPath('data.payload', '');
 
         $legacy = $response->json('data.legacy_response');
         $this->assertIsString($legacy);
@@ -402,8 +402,8 @@ class CardIssueAndActivationTest extends TestCase
         $this->assertSame($response->json('data.card.expires_at'), $fields[6]);
         $this->assertSame('01', $fields[0]);
         $this->assertSame('xx', $fields[1]);
-        $this->assertMatchesRegularExpression('/^[0-9A-F]{10}$/', $fields[2]);
-        $this->assertSame(0x100000, app(DailyVerificationCodec::class)->decryptUInt32($fields[2]));
+        $this->assertSame('', $fields[2]);
+        $this->assertSame('', $fields[2]);
         $this->assertSame('SAFE-123', $fields[3]);
         $this->assertSame(8, strlen($fields[4]));
         $this->assertSame(app(DailyVerificationCodec::class)->dailySignature(), $fields[4]);
@@ -429,7 +429,7 @@ class CardIssueAndActivationTest extends TestCase
         );
         $gatewayFields = explode('|', $gatewayPlaintext);
         $this->assertSame('01', $gatewayFields[0]);
-        $this->assertSame(0x100000, app(DailyVerificationCodec::class)->decryptUInt32($gatewayFields[2]));
+        $this->assertSame('', $gatewayFields[2]);
         $this->assertSame('IOS-SAFE', $gatewayFields[3]);
         $this->assertSame('IOS-DEVICE-001', $gatewayFields[8]);
 
@@ -660,6 +660,29 @@ class CardIssueAndActivationTest extends TestCase
         $this->assertSame('shouquan-demo', $fields[3]);
         $this->assertNotSame('', $fields[6]);
         $this->assertSame('IOS-SHOUQUAN-DEMO', $fields[8]);
+    }
+
+    public function test_crc_login_block_invalidates_existing_heartbeat_without_runtime_payload(): void
+    {
+        [$application, $cardType] = $this->applicationAndType();
+        $application->riskPolicy()->updateOrCreate([], ['enabled' => false, 'security_report_mode' => 'enforce']);
+        $credential = app(CardGenerationService::class)->generate($cardType, 1, $this->administrator())['credentials'][0];
+        $cipher = app(HybridPacketCipher::class);
+        $handle = str_repeat('c', 64);
+        $gateway = '/AppEn.php?appid='.$application->code.'&md5='.$application->gateway_token;
+        $parameters = ['api' => 'login.ic', 'icid' => $credential['code'], 'key' => 'CRC-LOGIN-DEVICE', 'BSphpSeSsL' => $handle, 'appsafecode' => 'CRC-SAFE', 'ih' => '{"cm":0,"role":"launcher"}'];
+        $packet = $cipher->sealRequestWithContext($application, http_build_query($parameters));
+        $wire = $this->postJson($gateway, $packet['envelope'])->assertOk()->json();
+        $this->assertSame('', explode('|', $cipher->openResponse($wire, $packet['session_key'], $packet['request_nonce']))[2]);
+        $parameters['ih'] = '{"cm":1,"role":"launcher"}';
+        $packet = $cipher->sealRequestWithContext($application, http_build_query($parameters));
+        $this->postJson($gateway, $packet['envelope'])->assertJsonPath('ok', false)->assertJsonPath('error.code', 'INVALID_CARD')->assertJsonPath('error.message', '卡密不存在');
+        $packet = $cipher->sealRequestWithContext($application, http_build_query(['api' => 'timeout.ic', 'key' => 'CRC-LOGIN-DEVICE', 'BSphpSeSsL' => $handle, 'appsafecode' => 'CRC-SAFE', 'runtime_request' => '1', 'ih' => '{"cm":0,"role":"helper"}']));
+        $wire = $this->postJson($gateway, $packet['envelope'])->assertOk()->json();
+        $fields = explode('|', $cipher->openResponse($wire, $packet['session_key'], $packet['request_nonce']));
+        $this->assertSame('5026', $fields[0]);
+        $this->assertSame(['', '', '', '卡密不存在'], array_slice($fields, 6));
+        $this->assertDatabaseHas('application_client_sessions', ['token_hash' => hash('sha256', $handle), 'status' => 'security_blocked']);
     }
 
     public function test_bsphp_session_handle_and_encrypted_card_heartbeat(): void

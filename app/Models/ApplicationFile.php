@@ -17,6 +17,6 @@ class ApplicationFile extends Model
 
     protected function casts(): array
     {
-        return ['enabled' => 'boolean', 'size' => 'integer'];
+        return ['enabled' => 'boolean', 'force_update' => 'boolean', 'size' => 'integer'];
     }
 }

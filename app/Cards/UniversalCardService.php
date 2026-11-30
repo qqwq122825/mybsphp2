@@ -71,7 +71,8 @@ final class UniversalCardService
             throw new CardActivationException($exception->errorCode, $exception->getMessage(), $exception->status);
         }
 
-        $payload = $application->verificationData();
+        // Runtime parameters are released only by a clean helper heartbeat.
+        $payload = '';
         $encryptedPayload = $this->dailyCodec->encodePayload($payload);
         $signature = $this->dailyCodec->dailySignature();
         $expiresAt = (string) config('universal_card.expires_at', '2099-12-31T23:59:59+08:00');

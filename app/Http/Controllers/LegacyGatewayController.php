@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Accounts\AccountAuthException;
 use App\Accounts\AccountAuthService;
 use App\Applications\DailyVerificationCodec;
+use App\Applications\HeartbeatRuntimePayload;
 use App\Applications\HybridPacketCipher;
 use App\Applications\PacketCipherException;
 use App\Cards\CardActivationException;
@@ -27,9 +28,6 @@ use InvalidArgumentException;
 
 final class LegacyGatewayController extends Controller
 {
-    /** 心跳协议 fields[6...] 的固定预留槽位，避免后续扩展移动既有字段。 */
-    private const HEARTBEAT_RESERVED_FIELD_COUNT = 4;
-
     public function __invoke(
         Request $request,
         HybridPacketCipher $cipher,
@@ -165,6 +163,12 @@ final class LegacyGatewayController extends Controller
             } elseif ($api === 'file.get') {
                 $metadata = app(\App\Files\ApplicationFileService::class)->metadata(
                     $application, '', $sessionHandle, $device, app(\App\Files\FileDownloadClientIp::class)->resolve($request),
+                    $this->parameter($parameters, 'version_check') === '1' ? [
+                        'version' => $this->parameter($parameters, 'cached_version'),
+                        'build' => $this->parameter($parameters, 'cached_build'),
+                        'protocol' => $this->parameter($parameters, 'cached_protocol'),
+                        'check_only' => $this->parameter($parameters, 'check_only') === '1',
+                    ] : null,
                 );
                 $result = ['legacy_response' => '01|'.json_encode($metadata, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
             } elseif ($api === 'security.report') {
@@ -204,11 +208,13 @@ final class LegacyGatewayController extends Controller
                     : '';
                 // 固定位置保持向后兼容：旧客户端只读前 4 项；新客户端
                 // 使用 fields[4] 旋转上报令牌，fields[5] 执行日级动态校验，
-                // fields[6...] 作为空白预留槽，后续扩展不移动既有字段。
+                // fields[6..8] are encrypted a1/a2/a3 only for clean first helper heartbeat; fields[9] marker.
                 $heartbeatFields = [
                     $heartbeat['code'], $heartbeat['handle'], $appsafecode, $heartbeat['server_time'],
                     $heartbeatToken, $dailyCodec->dailySignature(),
-                    ...array_fill(0, self::HEARTBEAT_RESERVED_FIELD_COUNT, ''),
+                    ...($heartbeat['code'] === '5031'
+                        ? app(HeartbeatRuntimePayload::class)->fields($application, $this->firstParameter($parameters, ['ih']), $this->parameter($parameters, 'runtime_request'))
+                        : ['', '', '', $heartbeat['code'] === '5026' ? '卡密不存在' : '']),
                 ];
                 $result = ['legacy_response' => implode('|', $heartbeatFields)];
             } elseif ($application->mode === 'account_recharge') {
