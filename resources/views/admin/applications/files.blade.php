@@ -9,9 +9,7 @@
                 <label class="field"><span>上传文件</span><input type="file" name="file" required><small>支持无后缀文件，单个文件最大 100 MB；文件内容不转码，不会自动安装或执行。</small></label>
                 <button type="submit" class="button button-primary">上传文件</button>
             </form>
-            <p>内置 App API（AppEn）：<code>{{ $applicationFiles['api_url'] }}</code></p>
-            <p>加密前参数：<code>api=file.get&amp;BSphpSeSsL=SESSION&amp;key=DEVICE</code>。沿用登录封包，仅带会话和登录设备码，不重复传卡密，不需要 file_key。</p>
-            <p>解密成功正文为 01|{JSON}；download_url 有效期 5 秒，绑定申请时 IP，同一 IP 的首次有效 GET 即作废，重复下载返回 410。中断后请重新申请，不支持断点续传。</p>
+            <p>客户端下载链接有效期 5 秒，绑定申请时 IP，同一 IP 的首次有效 GET 即作废，重复下载返回 410。中断后请重新申请，不支持断点续传。</p>
             <div style="overflow-x:auto"><table class="peer-presence-table">
                 <thead><tr><th>文件名</th><th>大小</th><th>更新时间（北京时间）</th><th>状态</th><th>操作</th></tr></thead>
                 <tbody>
