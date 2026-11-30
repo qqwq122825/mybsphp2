@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue';
-import { ElAlert, ElButton, ElInput, ElMessage, ElMessageBox, ElPagination, ElTable, ElTableColumn, ElTag, ElUpload } from 'element-plus';
+import { ElAlert, ElButton, ElMessage, ElMessageBox, ElPagination, ElTable, ElTableColumn, ElTag, ElUpload } from 'element-plus';
 import { copyText } from './forms';
 
 const props = defineProps({ page: Object, preview: Boolean });
@@ -62,7 +62,7 @@ const size = bytes => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(2)} MB` : 
             <template #tip><p class="ep-field-help">支持无后缀文件，单文件不超过 100 MB；上传限制还受服务器 PHP / Nginx 配置影响。</p></template>
         </el-upload>
         <el-button type="primary" :loading="busy" :disabled="!selected.length" @click="save">上传文件</el-button>
-        <div class="ep-file-api"><strong>内置 App API（AppEn）</strong><el-input :model-value="page.api_url" readonly><template #append><el-button @click="copyText(page.api_url)">复制</el-button></template></el-input><p class="ep-field-help">加密前参数：<code>api=file.get&amp;BSphpSeSsL=SESSION&amp;key=DEVICE</code>。沿用登录封包，仅传会话和登录设备码，不重复传卡密，无需文件名或 file_key。</p><p class="ep-field-help">解密成功正文为 01|{JSON}；download_url 有效期 5 秒，绑定申请时 IP，同一 IP 的首次有效 GET 即作废，重复下载返回 410。中断后请重新申请，不支持断点续传。</p></div>
+        <p class="ep-field-help">客户端下载链接有效期 5 秒，绑定申请时 IP，同一 IP 的首次有效 GET 即作废，重复下载返回 410。中断后请重新申请，不支持断点续传。</p>
         <el-table :data="state.rows" empty-text="暂无文件，请上传无后缀的主程序文件" border stripe>
             <el-table-column prop="original_name" label="文件名" min-width="190" show-overflow-tooltip />
             <el-table-column label="大小" width="110"><template #default="{ row }">{{ size(row.size) }}</template></el-table-column>
@@ -81,5 +81,4 @@ const size = bytes => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(2)} MB` : 
 
 <style scoped>
 .ep-file-manager { display:grid; gap:20px; padding:8px 0 24px; }
-.ep-file-api { display:grid; gap:10px; }
 </style>

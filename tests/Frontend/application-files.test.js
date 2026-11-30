@@ -46,17 +46,19 @@ test('default-file upload has no manual identifiers and retains only file input'
 });
 
 
-test('file manager only advertises built-in AppEn and a same-IP five-second single-use link', () => {
+test('file management hides duplicate AppEn address but retains download rules and hash copy', () => {
     const vue = readFileSync(new URL('../../resources/js/admin-ui/FileManager.vue', import.meta.url), 'utf8');
     const blade = readFileSync(new URL('../../resources/views/admin/applications/files.blade.php', import.meta.url), 'utf8');
     for (const source of [vue, blade]) {
-        assert.match(source, /内置 App API/);
-        assert.match(source, /api=file\.get/);
-        assert.match(source, /BSphpSeSsL=SESSION/);
-        assert.match(source, /key=DEVICE/);
+        assert.doesNotMatch(source, /内置 App API|客户端请求地址|ep-file-api|api=file\.get|BSphpSeSsL=SESSION|key=DEVICE/);
+        assert.doesNotMatch(source, /page\.api_url|applicationFiles\['api_url'\]/);
         assert.match(source, /5 秒/);
         assert.match(source, /同一 IP/);
         assert.match(source, /410/);
-        assert.doesNotMatch(source, /POST JSON|device_id|\/api\/v2\/software/);
     }
+    assert.match(vue, /copyText\(row\.sha256\)/);
+    assert.doesNotMatch(vue, /ElInput/);
+    const settings = readFileSync(new URL('../../resources/views/admin/applications/form.blade.php', import.meta.url), 'utf8');
+    assert.match(settings, /服务器地址/);
+    assert.match(settings, /data-copy="\{\{ \$serverAddress \}\}"/);
 });
