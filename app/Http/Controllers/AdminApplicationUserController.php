@@ -13,6 +13,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -31,30 +32,27 @@ final class AdminApplicationUserController extends Controller
         $userType = $application->mode === 'account_recharge' ? 'account' : 'card';
         $keyword = trim((string) $request->query('keyword', ''));
         $sort = $request->input('sort') === 'oldest' ? 'asc' : 'desc';
+        $statusSort = in_array($request->query('status_sort'), ['asc', 'desc'], true)
+            ? $request->query('status_sort') : '';
 
         if ($userType === 'card') {
             $query = $application->cards()
                 ->with('cardType')
                 ->whereNotNull('activated_at')
                 ->orderBy('id', $sort);
-            if ($keyword !== '') {
+            if ($keyword !== '' || $statusSort !== '') {
                 // Card codes are encrypted at rest, so arbitrary prefix/substring
                 // matching must happen after Eloquent decrypts the value.
                 $normalizedKeyword = $this->credentialHasher->normalizeCode($keyword);
                 $matched = $query->get()->filter(function (Card $card) use ($keyword, $normalizedKeyword): bool {
+                    if ($keyword === '') return true;
+
                     return ($normalizedKeyword !== '' && str_contains(
                         $this->credentialHasher->normalizeCode((string) $card->code_ciphertext),
                         $normalizedKeyword,
                     )) || str_contains(strtoupper($card->public_id), strtoupper($keyword));
                 })->values();
-                $page = max(1, $request->integer('page', 1));
-                $users = new LengthAwarePaginator(
-                    $matched->forPage($page, 30)->values(),
-                    $matched->count(),
-                    30,
-                    $page,
-                    ['path' => $request->url(), 'query' => $request->query()],
-                );
+                $users = $this->paginateUsers($matched, $request, $statusSort);
             } else {
                 $users = $query->paginate(30)->withQueryString();
             }
@@ -63,7 +61,9 @@ final class AdminApplicationUserController extends Controller
             if ($keyword !== '') {
                 $query->where('username', 'like', '%'.$keyword.'%');
             }
-            $users = $query->paginate(30)->withQueryString();
+            $users = $statusSort !== ''
+                ? $this->paginateUsers($query->get(), $request, $statusSort)
+                : $query->paginate(30)->withQueryString();
         }
 
         return view('admin.applications.users', [
@@ -71,7 +71,30 @@ final class AdminApplicationUserController extends Controller
             'application' => $application,
             'users' => $users,
             'userType' => $userType,
+            'statusSort' => $statusSort,
         ]);
+    }
+
+    /** Sort the displayed business status across all matches, then paginate. */
+    private function paginateUsers(Collection $matched, Request $request, string $statusSort): LengthAwarePaginator
+    {
+        if ($statusSort !== '') {
+            $rank = ['active' => 0, 'paused' => 1, 'frozen' => 2, 'expired' => 3,
+                'revoked' => 4, 'disabled' => 5, 'inventory' => 6, 'issued' => 6, 'consumed' => 7];
+            // Stable sort retains the existing ID order within each status group.
+            // Use the same effective expiry / timer / freeze semantics as the badge.
+            $matched = $matched->sortBy(
+                static fn (Card|ApplicationAccount $user): int => $rank[$user->softwareUserStatus()] ?? 99,
+                SORT_REGULAR,
+                $statusSort === 'desc',
+            )->values();
+        }
+        $page = max(1, $request->integer('page', 1));
+
+        return new LengthAwarePaginator(
+            $matched->forPage($page, 30)->values(), $matched->count(), 30, $page,
+            ['path' => $request->url(), 'query' => $request->query()],
+        );
     }
 
     public function bulkAction(Request $request, string $adminPath, Application $application): RedirectResponse

@@ -10,6 +10,13 @@
     <div data-element-list data-list-kind="users" data-form-errors="{{ json_encode($errors->getMessages()) }}" data-user-old="{{ json_encode(collect(old())->only(['_ui_detail_target', 'expires_at', 'bound_device', 'account_concurrency_limit', 'machine_concurrency_limit', 'note'])->all()) }}">
     @php
         $listTime = now()->toImmutable();
+        $statusSort = $statusSort ?? '';
+        $nextStatusSort = match ($statusSort) { 'asc' => 'desc', 'desc' => null, default => 'asc' };
+        $statusSortUrl = request()->fullUrlWithQuery(['status_sort' => $nextStatusSort, 'page' => null]);
+        $statusSortTitle = match ($statusSort) {
+            'asc' => '按状态倒序（异常优先）', 'desc' => '恢复默认排序', default => '按状态正序（正常优先）',
+        };
+        $statusSortIcon = match ($statusSort) { 'asc' => '↑', 'desc' => '↓', default => '↕' };
         $formatRemainingValidity = static function ($expiresAt) use ($listTime): string {
             if (!$expiresAt) return '永久';
             $remaining = $expiresAt->getTimestamp() - $listTime->getTimestamp();
@@ -32,6 +39,7 @@
 
         <x-admin.filter-bar button-label="⌕" :icon-only="true"
             :action="route('admin.applications.users.index', ['adminPath' => $adminPath, 'application' => $application])">
+            <x-slot:hidden><input type="hidden" name="status_sort" value="{{ $statusSort }}"></x-slot:hidden>
             <x-slot:field><select aria-label="搜索字段"><option>{{ $userType === 'card' ? '充值卡号(激活码)' : '用户名' }}</option></select></x-slot:field>
             <x-slot:keyword><input name="keyword" value="{{ request('keyword') }}" placeholder="请输入"></x-slot:keyword>
             <x-slot:sort><select name="sort">
@@ -54,7 +62,7 @@
                     <table class="bsphp-card-table bsphp-user-table">
                         <thead><tr>
                             <th class="bsphp-user-select-column"><input type="checkbox" data-card-select-all aria-label="全选"></th>
-                            <th class="bsphp-user-identity-column">充值卡号(激活码)</th><th>状态</th><th>账号多开</th><th>机器用量</th>
+                            <th class="bsphp-user-identity-column">充值卡号(激活码)</th><th data-status-sort-header data-column-label="状态" data-sort-href="{{ $statusSortUrl }}" data-sort-order="{{ $statusSort }}" data-sort-title="{{ $statusSortTitle }}" aria-sort="{{ match ($statusSort) { 'asc' => 'ascending', 'desc' => 'descending', default => 'none' } }}"><a href="{{ $statusSortUrl }}" title="{{ $statusSortTitle }}" aria-label="状态：{{ $statusSortTitle }}">状态 <span aria-hidden="true">{{ $statusSortIcon }}</span></a></th><th>账号多开</th><th>机器用量</th>
                             <th class="bsphp-user-expiry-column">到期时间</th><th class="bsphp-user-validity-column">剩余有效期</th><th class="bsphp-user-last-online-column">最后在线</th><th class="bsphp-user-binding-column">绑定特征</th><th>备注</th><th class="bsphp-user-action-column">操作</th>
                         </tr></thead>
                         <tbody>
@@ -108,7 +116,7 @@
                     <table class="bsphp-card-table bsphp-user-table">
                         <thead><tr>
                             <th class="bsphp-user-select-column"><input type="checkbox" data-card-select-all aria-label="全选"></th>
-                            <th class="bsphp-user-identity-column">用户名</th><th>状态</th><th>账号多开</th><th>机器用量</th><th class="bsphp-user-expiry-column">到期时间</th>
+                            <th class="bsphp-user-identity-column">用户名</th><th data-status-sort-header data-column-label="状态" data-sort-href="{{ $statusSortUrl }}" data-sort-order="{{ $statusSort }}" data-sort-title="{{ $statusSortTitle }}" aria-sort="{{ match ($statusSort) { 'asc' => 'ascending', 'desc' => 'descending', default => 'none' } }}"><a href="{{ $statusSortUrl }}" title="{{ $statusSortTitle }}" aria-label="状态：{{ $statusSortTitle }}">状态 <span aria-hidden="true">{{ $statusSortIcon }}</span></a></th><th>账号多开</th><th>机器用量</th><th class="bsphp-user-expiry-column">到期时间</th>
                             <th class="bsphp-user-validity-column">有效期</th><th class="bsphp-user-last-online-column">最后在线</th><th class="bsphp-user-binding-column">绑定特征</th><th>备注</th><th class="bsphp-user-action-column">操作</th>
                         </tr></thead>
                         <tbody>

@@ -195,6 +195,11 @@ function printTable() { window.print(); }
                 <template v-for="column in page.columns" :key="column.key">
                     <el-table-column v-if="column.selection" type="selection" :width="48" :selectable="row => !row.disabled" />
                     <el-table-column v-else :label="column.label" :width="column.width" :min-width="column.minWidth" :fixed="column.action || (column.detail && !hasActionColumn) ? 'right' : false" :align="column.action || column.detail ? 'center' : 'left'">
+                        <template v-if="column.sort" #header>
+                            <a class="ep-status-sort" :href="column.sort.href" :title="column.sort.title" :aria-label="`${column.label}：${column.sort.title}`" :data-sort-order="column.sort.order">
+                                {{ column.label }} <span aria-hidden="true">{{ column.sort.order === 'asc' ? '↑' : column.sort.order === 'desc' ? '↓' : '↕' }}</span>
+                            </a>
+                        </template>
                         <template #default="scope">
                             <div class="ep-cell" :class="{ 'ep-cell-mono': scope.row.cells[column.key].mono, 'ep-cell-ellipsis': scope.row.cells[column.key].ellipsis }"><server-content :nodes="scope.row.cells[column.key].content" @action="runAction" /></div>
                         </template>
@@ -243,3 +248,9 @@ function printTable() { window.print(); }
         <user-dialogs v-if="page.userDialogs" ref="userDialogs" :page="page.userDialogs" :selected="selected" :preview="preview" />
     </el-config-provider>
 </template>
+
+<style scoped>
+.ep-status-sort { display: inline-flex; align-items: center; gap: 4px; color: inherit; text-decoration: none; white-space: nowrap; }
+.ep-status-sort span { color: #a8abb2; }
+.ep-status-sort:hover, .ep-status-sort:focus-visible, .ep-status-sort[data-sort-order="asc"] span, .ep-status-sort[data-sort-order="desc"] span { color: #409eff; }
+</style>
