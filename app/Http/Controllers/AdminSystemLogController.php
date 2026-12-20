@@ -12,6 +12,7 @@ use App\Models\Card;
 use App\Models\CardBatch;
 use App\Models\ClientSecuritySubjectState;
 use App\Models\GlobalSecurityBlock;
+use App\Security\BlocklistOriginResolver;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -113,6 +114,9 @@ final class AdminSystemLogController extends Controller
             'clientTraceDetails' => $clientTraceDetails,
             'cardMakingBatches' => $cardMakingBatches,
             'cardCodesByPublicId' => $cardCodesByPublicId,
+            'blocklistOrigins' => $type === 'blocklist-requests'
+                ? app(BlocklistOriginResolver::class)->forLogs($logs->getCollection())
+                : collect(),
             'blockedApplicationDeviceKeys' => $type === 'client-requests'
                 ? ClientSecuritySubjectState::query()
                     ->whereIn('application_id', $logs->getCollection()->pluck('application_id')->filter()->unique())

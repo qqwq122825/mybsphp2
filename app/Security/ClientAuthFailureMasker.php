@@ -173,6 +173,11 @@ final class ClientAuthFailureMasker
                     'device' => trim($device),
                 ],
                 after: [
+                    ...($action === 'client.blocklist_hit' ? [
+                        'blocklist_origin' => app(BlocklistOriginResolver::class)->capture(
+                            $application, $device, (string) $request->ip(), $internalCode,
+                        ),
+                    ] : []),
                     'diagnostic_code' => $internalCode,
                     'internal_code' => $internalCode,
                     'internal_message' => $internalMessage,

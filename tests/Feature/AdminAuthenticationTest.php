@@ -289,7 +289,8 @@ class AdminAuthenticationTest extends TestCase
             ->assertSee('DEVICE_BLOCKED')
             ->assertSee('设备已拉黑，登录 IP 也在黑名单。')
             ->assertDontSee('CARD_EXPIRED')
-            ->assertDontSee('快速拉黑')
+            ->assertSee('进入黑名单：后台快速拉黑')
+            ->assertDontSee('client-trace-block-button', false)
             ->assertDontSee('已封禁');
         $this->get('/private-console/system-logs/client-requests?view=simple')
             ->assertOk()

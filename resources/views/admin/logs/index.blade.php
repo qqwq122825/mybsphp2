@@ -50,9 +50,11 @@
                 @php
                     $simpleRequest = is_array($log->before_data) ? $log->before_data : [];
                     $simpleResult = is_array($log->after_data) ? $log->after_data : [];
+                    $blocklistOrigin = $isBlocklistRequestLog ? ($blocklistOrigins ?? collect())->get($log->id) : null;
                     $detailLog = $clientTraceDetails->get($log->request_id) ?? $log;
                     $detailRequest = is_array($detailLog->before_data) ? $detailLog->before_data : $simpleRequest;
                     $detailResponse = is_array($detailLog->after_data) ? $detailLog->after_data : $simpleResult;
+                    if ($blocklistOrigin) $detailResponse['blocklist_origin'] = $blocklistOrigin;
                     $requestDevice = (string) data_get($detailRequest, 'device', data_get($simpleRequest, 'device', ''));
                     $boundDevice = (string) data_get($detailResponse, 'bound_device', data_get($detailResponse, 'card_state.bound_device', ''));
                     $returnedDevice = (string) data_get($detailResponse, 'returned_device', '');
@@ -76,7 +78,17 @@
                     <td class="admin-select-column"><input type="checkbox" name="log_ids[]" value="{{ $log->id }}" form="system-log-maintenance-form" aria-label="选择日志 {{ $log->id }}" data-card-select></td>
                     <td><strong>{{ $log->created_at?->format('m-d H:i:s') }}</strong><small class="client-trace-meta">{{ $log->ip ?: '—' }} · #{{ $log->id }}</small></td>
                     <td><strong>{{ data_get($simpleRequest, 'application.name', '—') }}</strong><small class="client-trace-meta">{{ $displayCredential }}</small></td>
-                    <td class="client-trace-reason"><strong>{{ data_get($simpleResult, 'internal_message', '未记录') }}</strong><small class="client-trace-meta">{{ data_get($simpleResult, 'internal_code', '未标注') }}</small></td>
+                    <td class="client-trace-reason">
+                        @if($blocklistOrigin)
+                            <strong>进入黑名单：{{ $blocklistOrigin['label'] }}</strong>
+                            @if($blocklistOrigin['found'])<small class="client-trace-meta">原因码：{{ $blocklistOrigin['reason_code'] }} · {{ $blocklistOrigin['source_label'] }}</small>@endif
+                            @if($blocklistOrigin['note'] !== '')<small class="client-trace-meta">{{ $blocklistOrigin['note'] }}</small>@endif
+                            <small class="client-trace-meta">{{ $blocklistOrigin['provenance'] === 'request_snapshot' ? '请求时快照' : '历史记录回查' }}@if($blocklistOrigin['recorded_at']) · 封禁记录时间 {{ $blocklistOrigin['recorded_at'] }}@endif</small>
+                            <small class="client-trace-meta">本次拦截：{{ data_get($simpleResult, 'internal_message', '未记录') }}（{{ data_get($simpleResult, 'internal_code', '未标注') }}）</small>
+                        @else
+                            <strong>{{ data_get($simpleResult, 'internal_message', '未记录') }}</strong><small class="client-trace-meta">{{ data_get($simpleResult, 'internal_code', '未标注') }}</small>
+                        @endif
+                    </td>
                     <td><span class="log-result {{ $simpleSuccess ? 'is-success' : 'is-danger' }}">{{ data_get($simpleResult, 'public_message', $simpleSuccess ? '登录成功' : '卡密不存在') }}</span></td>
                     <td><code>{{ data_get($simpleRequest, 'device', '—') ?: '—' }}</code></td>
                     <td class="admin-detail-column"><x-admin.table-action
