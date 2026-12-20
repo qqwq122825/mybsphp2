@@ -88,6 +88,13 @@ final class ClientAuthFailureMasker
         string $credential = '',
         string $device = '',
     ): array {
+        // 只区分已通过卡密校验的两种常见状态，封控和其他失败仍使用通用提示。
+        $publicMessage = match ($internalCode) {
+            'CARD_EXPIRED' => '卡密已到期',
+            'DEVICE_MISMATCH' => '卡密已绑定其他设备',
+            default => '卡密不存在',
+        };
+
         Log::notice('client.card_auth_failure_masked', [
             'internal_code' => $internalCode,
             'internal_message' => $internalMessage,
@@ -104,13 +111,13 @@ final class ClientAuthFailureMasker
             $credential,
             $device,
             'INVALID_CARD',
-            '卡密不存在',
+            $publicMessage,
             200,
         );
 
         return [
             'code' => 'INVALID_CARD',
-            'message' => '卡密不存在',
+            'message' => $publicMessage,
             'status' => 200,
             'details' => null,
             'masked' => true,

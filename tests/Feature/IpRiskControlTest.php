@@ -187,14 +187,14 @@ class IpRiskControlTest extends TestCase
             'bound_device_mask' => 'OTHE••••VICE',
         ]);
 
-        $this->assertMaskedCardFailure($this->postJson($gateway, $cipher->sealRequestWithContext($application, http_build_query([
-            'api' => 'login.ic', 'icid' => 'EXPIRED-PROBE-CARD-0001', 'key' => $device,
-            'appsafecode' => 'SAFE', 'BSphpSeSsL' => str_repeat('1', 64),
-        ], '', '&', PHP_QUERY_RFC3986))['envelope']));
-        $this->assertMaskedCardFailure($this->postJson($gateway, $cipher->sealRequestWithContext($application, http_build_query([
-            'api' => 'login.ic', 'icid' => 'BOUND-PROBE-CARD-0002', 'key' => $device,
-            'appsafecode' => 'SAFE', 'BSphpSeSsL' => str_repeat('2', 64),
-        ], '', '&', PHP_QUERY_RFC3986))['envelope']));
+        $this->assertMaskedCardFailure(
+            $this->postLegacyCardLogin($application, $gateway, 'EXPIRED-PROBE-CARD-0001', $device, '1'),
+            '卡密已到期',
+        );
+        $this->assertMaskedCardFailure(
+            $this->postLegacyCardLogin($application, $gateway, 'BOUND-PROBE-CARD-0002', $device, '2'),
+            '卡密已绑定其他设备',
+        );
         $this->assertDatabaseMissing('client_security_subject_states', [
             'device_hash' => hash('sha256', $device), 'status' => 'blocked',
         ]);
@@ -210,6 +210,10 @@ class IpRiskControlTest extends TestCase
         $this->assertDatabaseHas('ip_risk_states', [
             'application_id' => $application->getKey(), 'permanently_blocked' => false,
         ]);
+
+        // 封控优先于卡密状态：同一设备再试这两张卡均只收到通用提示。
+        $this->assertMaskedCardFailure($this->postLegacyCardLogin($application, $gateway, 'EXPIRED-PROBE-CARD-0001', $device, '4'));
+        $this->assertMaskedCardFailure($this->postLegacyCardLogin($application, $gateway, 'BOUND-PROBE-CARD-0002', $device, '5'));
     }
 
     public function test_frozen_revoked_and_user_frozen_errors_count_toward_probe_threshold(): void
@@ -688,11 +692,11 @@ class IpRiskControlTest extends TestCase
                 ->assertSee('蜜罐策略')
                 ->assertSee('已冻结、用户已冻结、已作废或已用尽')
                 ->assertSee('正常登录不计入')
-                ->assertSee('正常玩家不会在窗口内多次尝试，只有破解才会这样')
+                ->assertSee('请根据正常用户的重试频率设置阈值，避免误拦截')
                 ->assertSee('当前规则')
-                ->assertSee('前 2 次只提示「卡密不存在」')
-                ->assertSee('第 3 次还在尝试就拉黑当前设备')
-                ->assertSee('填 3 表示前 2 次只提示卡密不存在，第 3 次再试就拉黑设备')
+                ->assertSee('前 2 次只提示错误，不拉黑设备')
+                ->assertSee('第 3 次验证失败时拉黑当前设备')
+                ->assertSee('填 3 表示前 2 次不拉黑，第 3 次验证失败时拉黑设备')
                 ->assertSee('未带设备号记录')
                 ->assertSee('乱打接口名计入')
                 ->assertSee('按同一设备累计次数，切换 IP 不重置')
@@ -1114,9 +1118,9 @@ class IpRiskControlTest extends TestCase
         ], $overrides));
     }
 
-    private function assertMaskedCardFailure(TestResponse $response): void
+    private function assertMaskedCardFailure(TestResponse $response, string $message = '卡密不存在'): void
     {
         $response->assertOk()->assertJsonPath('error.code', 'INVALID_CARD');
-        $response->assertJsonPath('error.message', '卡密不存在');
+        $response->assertJsonPath('error.message', $message);
     }
 }

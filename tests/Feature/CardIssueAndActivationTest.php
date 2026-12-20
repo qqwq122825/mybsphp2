@@ -250,7 +250,10 @@ class CardIssueAndActivationTest extends TestCase
             'api' => 'login.ic', 'icid' => $credential['code'], 'icpwd' => $credential['secret'],
             'key' => 'TRACE-DEVICE-B', 'appsafecode' => 'TRACE-SAFE-B', 'BSphpSeSsL' => str_repeat('u', 64),
         ], '', '&', PHP_QUERY_RFC3986));
-        $this->assertMaskedCardFailure($this->postJson($gateway, $second['envelope']));
+        $this->assertMaskedCardFailure($this->postJson($gateway, $second['envelope']), '卡密已绑定其他设备');
+        $failureLog = AuditLog::query()->where('action', 'client.auth_failure_masked')->latest('id')->firstOrFail();
+        $this->assertSame('DEVICE_MISMATCH', data_get($failureLog->after_data, 'internal_code'));
+        $this->assertSame('卡密已绑定其他设备', data_get($failureLog->after_data, 'public_message'));
 
         $mismatchLog = AuditLog::query()->where('action', 'client.card_login_trace')->latest('id')->firstOrFail();
         $this->assertSame('failed', $mismatchLog->result);
@@ -521,7 +524,7 @@ class CardIssueAndActivationTest extends TestCase
             'code' => $credential['code'],
             'secret' => $credential['secret'],
             'device_id' => 'OTHER-DEVICE',
-        ]));
+        ]), '卡密已绑定其他设备');
 
         $this->postJson('/api/v2/demo/activate', [])->assertNotFound();
         $this->get('/demo/activate')->assertNotFound();
@@ -570,7 +573,7 @@ class CardIssueAndActivationTest extends TestCase
         $this->assertMaskedCardFailure($this->postJson('/__testing/card-activate', [
             'code' => $credential['code'],
             'device_id' => 'OTHER-DEVICE',
-        ]));
+        ]), '卡密已绑定其他设备');
     }
 
     public function test_frozen_unused_card_cannot_be_activated(): void
@@ -727,13 +730,16 @@ class CardIssueAndActivationTest extends TestCase
             'BSphpSeSsL' => $handle, 'device_id' => 'HEARTBEAT-DEVICE',
         ])->assertOk()->assertJsonPath('data.code', '5030');
 
-        // 首次和后续再次登录都保持明确的到期业务码，客户端可稳定展示到期弹窗。
+        // 首次和后续登录都提示已到期，保留兼容的错误码。
         foreach ([str_repeat('e', 64), str_repeat('f', 64)] as $expiredHandle) {
             $expiredLogin = $cipher->sealRequestWithContext($application, http_build_query([
                 'api' => 'login.ic', 'icid' => $credential['code'], 'icpwd' => '', 'key' => 'HEARTBEAT-DEVICE',
                 'BSphpSeSsL' => $expiredHandle, 'appsafecode' => 'EXPIRED-SAFE',
             ], '', '&', PHP_QUERY_RFC3986));
-            $this->assertMaskedCardFailure($this->postJson($gateway, $expiredLogin['envelope']));
+            $this->assertMaskedCardFailure($this->postJson($gateway, $expiredLogin['envelope']), '卡密已到期');
+            $failureLog = AuditLog::query()->where('action', 'client.auth_failure_masked')->latest('id')->firstOrFail();
+            $this->assertSame('CARD_EXPIRED', data_get($failureLog->after_data, 'internal_code'));
+            $this->assertSame('卡密已到期', data_get($failureLog->after_data, 'public_message'));
         }
     }
 
@@ -1407,9 +1413,9 @@ class CardIssueAndActivationTest extends TestCase
         ]);
     }
 
-    private function assertMaskedCardFailure(TestResponse $response): void
+    private function assertMaskedCardFailure(TestResponse $response, string $message = '卡密不存在'): void
     {
         $response->assertOk()->assertJsonPath('error.code', 'INVALID_CARD');
-        $response->assertJsonPath('error.message', '卡密不存在');
+        $response->assertJsonPath('error.message', $message);
     }
 }

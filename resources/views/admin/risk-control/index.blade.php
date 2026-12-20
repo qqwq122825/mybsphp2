@@ -57,9 +57,9 @@
                             @else
                                 未带设备号记录、乱打接口名计数当前关闭，可在下方打开。
                             @endif
-                            正常玩家不会在窗口内多次尝试，只有破解才会这样。
-                            前 {{ $probeWarns }} 次只提示「卡密不存在」；第 {{ $probeThreshold }} 次还在尝试就拉黑当前设备。
-                            拉黑后再登录仍显示卡密不存在。
+                            请根据正常用户的重试频率设置阈值，避免误拦截。
+                            前 {{ $probeWarns }} 次只提示错误，不拉黑设备；第 {{ $probeThreshold }} 次验证失败时拉黑当前设备。
+                            卡密到期或已绑定其他设备时会提示对应原因。设备拉黑后再登录只显示「卡密不存在」。
                         </p>
                         <label class="software-basic-row">
                             <strong>套卡探测开关</strong>
@@ -85,7 +85,7 @@
                                        value="{{ old('invalid_card_threshold', $policy->invalid_card_threshold ?? 3) }}">
                                 <em>次</em>
                             </div>
-                            <small>填 3 表示前 2 次只提示卡密不存在，第 3 次再试就拉黑设备。</small>
+                            <small>填 3 表示前 2 次不拉黑，第 3 次验证失败时拉黑设备。</small>
                         </label>
                         <label class="software-basic-row">
                             <strong>未带设备号记录</strong>
