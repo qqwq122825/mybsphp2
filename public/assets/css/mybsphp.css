@@ -1557,6 +1557,9 @@ button.workspace-tab {
     flex-direction: column;
     justify-content: space-between;
     padding: 24px 16px 18px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
     border-right: 1px solid var(--line);
     background: #fff;
     transition: width .24s cubic-bezier(.4, 0, .2, 1),
@@ -1566,6 +1569,7 @@ button.workspace-tab {
 }
 
 .admin-sidebar nav {
+    flex: none;
     display: grid;
     gap: 8px;
 }
@@ -1602,13 +1606,13 @@ button.workspace-tab {
     border-radius: 12px;
 }
 
-.nav-group summary:hover,
-.nav-group[open] summary {
+.nav-group > summary:hover,
+.nav-group[open] > summary {
     color: #345aaf;
     background: #e9f1fc;
 }
 
-.nav-group[open] summary::before {
+.nav-group[open] > summary::before {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -1640,7 +1644,7 @@ button.workspace-tab {
     transition: max-width .16s ease, opacity .14s ease, transform .16s ease, visibility .16s ease;
 }
 
-.nav-group summary i {
+.nav-group > summary i {
     flex: 0 0 auto;
     width: 0;
     height: 0;
@@ -1651,7 +1655,7 @@ button.workspace-tab {
     transition: border-color .18s ease, opacity .14s ease, transform .18s ease, visibility .16s ease;
 }
 
-.nav-group[open] summary i {
+.nav-group[open] > summary i {
     transform: rotate(180deg);
 }
 
@@ -4434,7 +4438,7 @@ dialog.admin-window-dialog.is-workspace-window .admin-window-dialog__content > f
 /* Compact BSPHP navigation */
 @media (min-width:861px) {
     .dashboard-layout { grid-template-columns:226px minmax(0,1fr); }
-    .admin-sidebar { width:226px; padding:18px 6px 22px; overflow-x:hidden; overflow-y:auto; border-right:1px solid #e9ebef; scrollbar-width:thin; scrollbar-color:#c8ccd3 transparent; }
+    .admin-sidebar { width:226px; padding:18px 6px 22px; border-right:1px solid #e9ebef; scrollbar-width:thin; scrollbar-color:#c8ccd3 transparent; }
 }
 .admin-sidebar nav { gap:8px; }
 .admin-sidebar .nav-group { overflow:visible; border-radius:0; }
@@ -4443,7 +4447,6 @@ dialog.admin-window-dialog.is-workspace-window .admin-window-dialog__content > f
 .admin-sidebar .nav-group > summary:hover { color:#3177e9; background:#f4f7fc; }
 .admin-sidebar .nav-group[open] > summary { color:#454d5e; background:#fff; }
 .admin-sidebar .nav-group[open] > summary::before { display:block; left:-6px; }
-.admin-sidebar .nav-group[open] .nav-subgroup > summary::before { display:none; }
 .admin-sidebar .nav-group > summary svg { width:23px; height:23px; stroke-width:1.55; }
 .admin-sidebar .nav-group > summary strong { font-size:14px; font-weight:760; letter-spacing:.01em; }
 .admin-sidebar .nav-group > summary i { border-top-color:#8f949e; }
@@ -4459,7 +4462,6 @@ dialog.admin-window-dialog.is-workspace-window .admin-window-dialog__content > f
 .admin-sidebar .nav-children .nav-subgroup a { min-height:40px; padding:0 10px 0 58px; border-radius:10px; color:#565e6d; font-size:13px; font-weight:650; }
 .admin-sidebar .nav-children .nav-subgroup a:hover { color:#2876ea; background:#edf3fd; }
 .admin-sidebar .nav-children .nav-subgroup a.is-active { color:#2e7fec; background:#deebfb; }
-.dashboard-page.is-sidebar-collapsed .admin-sidebar { overflow:visible; }
 .dashboard-page.is-sidebar-collapsed .admin-sidebar .nav-group > summary { padding:0; border-radius:12px; }
 .nav-direct-link { min-height:52px; display:flex; align-items:center; gap:11px; padding:0 14px; border-radius:12px; color:#454d5e; }
 .nav-direct-link:hover,.nav-direct-link.is-active { color:#2e7fec; background:#e5effc; }
@@ -5481,30 +5483,33 @@ dialog.admin-window-dialog .admin-window-dialog__controls button {
         margin-right: auto;
     }
 
-    .admin-sidebar {
-        z-index: 60;
-        top: 0;
-        width: 260px;
-        padding-top: 82px;
-        transform: translateX(-105%);
-        transition: transform .22s ease;
+    /* Only the drawer scrolls while open, including after a desktop collapse. */
+    html:has(.dashboard-page .admin-sidebar.is-open),
+    .dashboard-page:has(.admin-sidebar.is-open) {
+        overflow: hidden;
     }
 
+    .admin-sidebar,
     .dashboard-page.is-sidebar-collapsed .admin-sidebar {
+        z-index: 60;
+        top: 0;
+        max-height: 100dvh;
         width: 260px;
-        padding: 82px 16px 18px;
+        padding: calc(16px + env(safe-area-inset-top, 0px)) 16px
+                 calc(20px + env(safe-area-inset-bottom, 0px));
         transform: translateX(-105%);
+        transition: transform .22s ease;
     }
 
     .dashboard-page.is-sidebar-collapsed .admin-sidebar nav {
         gap: 8px;
     }
 
-    .dashboard-page.is-sidebar-collapsed .admin-sidebar .nav-group {
-        overflow: hidden;
+    .dashboard-page.is-sidebar-collapsed .admin-sidebar .nav-group[open] > summary::before {
+        left: -6px;
     }
 
-    .dashboard-page.is-sidebar-collapsed .admin-sidebar .nav-group summary {
+    .dashboard-page.is-sidebar-collapsed .admin-sidebar .nav-group > summary {
         min-height: 52px;
         padding: 0;
     }
@@ -5524,6 +5529,11 @@ dialog.admin-window-dialog .admin-window-dialog__controls button {
         visibility: visible;
         opacity: 1;
         transform: none;
+    }
+
+    .dashboard-page.is-sidebar-collapsed .admin-sidebar .nav-group[open] > summary i,
+    .dashboard-page.is-sidebar-collapsed .admin-sidebar .nav-subgroup:not([open]) > summary i {
+        transform: rotate(180deg);
     }
 
     .dashboard-page.is-sidebar-collapsed .admin-sidebar .nav-children {
@@ -5551,6 +5561,7 @@ dialog.admin-window-dialog .admin-window-dialog__controls button {
     }
 
     .sidebar-overlay.is-open {
+        touch-action: none;
         visibility: visible;
         opacity: 1;
     }
