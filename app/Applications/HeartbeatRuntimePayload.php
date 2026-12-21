@@ -11,7 +11,7 @@ final class HeartbeatRuntimePayload
     {
         $empty = ['', '', '', ''];
         $hint = strlen($rawHint) <= 512 ? json_decode($rawHint, true) : null;
-        if ($requested !== '1' || ! is_array($hint) || ($hint['role'] ?? null) !== 'helper'
+        if ($requested !== '1' || ! is_array($hint)
             || ! array_key_exists('cm', $hint) || ! in_array($hint['cm'], [0, false], true)
             || ! empty($hint['tm']) || ! empty($hint['dc']) || ! empty($hint['c'])) {
             return $empty;

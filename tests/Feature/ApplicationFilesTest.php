@@ -536,11 +536,26 @@ class ApplicationFilesTest extends TestCase
         $this->assertSame('active', ApplicationClientSession::query()->sole()->status);
     }
 
+    public function test_runtime_heartbeat_accepts_cm_without_role_and_ignores_legacy_role_labels(): void
+    {
+        $this->software->forceFill(['payload_value_ciphertext' => '0x16a627b0,0x21ADEC,0x610A0'])->save();
+        $this->software->riskPolicy()->create(['enabled' => false, 'security_report_mode' => 'observe']);
+        foreach (['{"cm":0}', '{"cm":0,"tm":0,"dc":0,"c":0}', '{"cm":false}',
+            '{"cm":0,"role":"helper"}', '{"cm":0,"role":"launcher"}', '{"cm":0,"role":"legacy"}'] as $hint) {
+            $fields = explode('|', $this->securityExchange(['api' => 'timeout.lg', 'runtime_request' => '1', 'ih' => $hint]));
+            $this->assertSame('5031', $fields[0]);
+            $this->assertSame('runtime-v1', $fields[9]);
+            foreach ([0x16A627B0, 0x21ADEC, 0x610A0] as $index => $value) {
+                $this->assertSame($value, app(DailyVerificationCodec::class)->decryptUInt32($fields[6 + $index]));
+            }
+        }
+    }
+
     public function test_first_helper_heartbeat_releases_three_values_but_periodic_or_bad_crc_does_not(): void
     {
         $this->software->forceFill(['payload_value_ciphertext' => '0x16a627b0,0x21ADEC,0x610A0'])->save();
         $this->software->riskPolicy()->create(['enabled' => false, 'security_report_mode' => 'observe']);
-        $base = ['api' => 'timeout.lg', 'runtime_request' => '1', 'ih' => '{"cm":0,"role":"helper"}'];
+        $base = ['api' => 'timeout.lg', 'runtime_request' => '1', 'ih' => '{"cm":0}'];
         $fields = explode('|', $this->securityExchange($base));
         $this->assertSame('5031', $fields[0]);
         $this->assertSame('runtime-v1', $fields[9]);
@@ -548,16 +563,17 @@ class ApplicationFilesTest extends TestCase
             $this->assertSame($value, app(DailyVerificationCodec::class)->decryptUInt32($fields[6 + $index]));
         }
         foreach ([
-            ['runtime_request' => '0'], ['ih' => ''], ['ih' => '{"cm":0,"role":"launcher"}'],
-            ['ih' => '{"cm":1,"role":"helper"}'], ['ih' => '{"role":"helper"}'],
-            ['ih' => '{"cm":0,"tm":1,"role":"helper"}'],
+            ['runtime_request' => '0'], ['ih' => ''], ['ih' => 'not-json'],
+            ['ih' => '{"cm":1}'], ['ih' => '{}'],
+            ['ih' => '{"cm":0,"tm":1}'], ['ih' => '{"cm":0,"dc":1}'], ['ih' => '{"cm":0,"c":1}'],
+            ['ih' => '{"cm":"0"}'], ['ih' => '[]'],
         ] as $changes) {
             $fields = explode('|', $this->securityExchange(array_replace($base, $changes)));
             $this->assertSame('5031', $fields[0]);
             $this->assertSame(['', '', '', ''], array_slice($fields, 6));
         }
         $this->software->riskPolicy()->update(['security_report_mode' => 'enforce']);
-        $fields = explode('|', $this->securityExchange(array_replace($base, ['ih' => '{"cm":1,"role":"helper"}'])));
+        $fields = explode('|', $this->securityExchange(array_replace($base, ['ih' => '{"cm":1}'])));
         $this->assertSame('5026', $fields[0]);
         $this->assertSame(['', '', '', '卡密不存在'], array_slice($fields, 6));
         $this->assertSame('security_blocked', ApplicationClientSession::query()->sole()->status);
@@ -565,7 +581,7 @@ class ApplicationFilesTest extends TestCase
 
     public function test_invalid_runtime_config_cannot_partially_release_values(): void
     {
-        $base = ['api' => 'timeout.lg', 'runtime_request' => '1', 'ih' => '{"cm":0,"role":"helper"}'];
+        $base = ['api' => 'timeout.lg', 'runtime_request' => '1', 'ih' => '{"cm":0}'];
         foreach (['', '0x0', '0x100000000', '0x1,0x2', '0x1,<bad>,0x3'] as $config) {
             $this->software->forceFill(['payload_value_ciphertext' => $config])->save();
             $this->assertSame(['', '', '', ''], array_slice(explode('|', $this->securityExchange($base)), 6));
