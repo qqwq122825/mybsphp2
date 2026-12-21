@@ -52,9 +52,9 @@ final readonly class CanaryIntegrityHint
         $lastSlot = self::boundedInt($data['ls'] ?? 0, 23);
         $lastKind = self::boundedKind($data['lk'] ?? '');
         $lastOutside = (int) ($data['lo'] ?? 0) === 1;
-        // Compact login signal: cm=1 means local TEXT CRC mismatched the
-        // embedded record. No protocol version field is required.
-        $crcMismatch = self::truthy($data['cm'] ?? false);
+        // cf is the current compact field; cm remains a legacy input alias.
+        // No version field or duplicate wire fields are needed.
+        $crcMismatch = self::crcMismatchIn($data);
         // tm carries the existing client T0 hard-hit verdict, not a new probe.
         $structuralMismatch = self::truthy($data['tm'] ?? false);
         $decoySlots = array_values(array_intersect($slots, self::DECOY_SLOTS));
@@ -100,7 +100,7 @@ final readonly class CanaryIntegrityHint
             'lk' => $this->lastKind,
             'lo' => $this->lastOutside ? 1 : 0,
             'decoy' => $this->decoyConfirmed,
-            'cm' => $this->crcMismatch ? 1 : 0,
+            'cf' => $this->crcMismatch ? 1 : 0,
             'tm' => $this->structuralMismatch ? 1 : 0,
         ];
     }
@@ -141,6 +141,14 @@ final readonly class CanaryIntegrityHint
         }
 
         return max(0, min($maximum, (int) $value));
+    }
+
+    /** @param array<string, mixed> $data */
+    public static function crcMismatchIn(array $data): bool
+    {
+        // A positive legacy or current signal must not be masked by the other
+        // key being false/null. Keep the old strict truthy values unchanged.
+        return self::truthy($data['cf'] ?? false) || self::truthy($data['cm'] ?? false);
     }
 
     private static function truthy(mixed $value): bool

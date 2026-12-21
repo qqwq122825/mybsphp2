@@ -43,7 +43,7 @@ final class CanaryIntegrityHintService
             return $noop;
         }
 
-        // cm=1（TEXT CRC 失配）在处置模式下与诱饵确认一样拉黑。
+        // cf=1（兼容旧 cm=1；TEXT CRC 失配）在处置模式下与诱饵确认一样拉黑。
         $shouldBlock = $mode === 'enforce' && ($hint->decoyConfirmed || $hint->crcMismatch || $hint->structuralMismatch);
         $action = $shouldBlock ? 'freeze' : 'observe';
         $eventCode = $hint->decoyConfirmed ? 'D0' : ($hint->crcMismatch ? 'CRC' : ($hint->structuralMismatch ? 'T0' : 'I0'));
@@ -140,7 +140,7 @@ final class CanaryIntegrityHintService
         }
         $suffix = $detail === [] ? '' : '（'.implode(' ', $detail).'）';
 
-        if ($eventCode === 'CRC' || ($eventCode === 'I0' && $kind === 'text' && $this->truthy($evidence['cm'] ?? null))) {
+        if ($eventCode === 'CRC' || ($eventCode === 'I0' && $kind === 'text' && CanaryIntegrityHint::crcMismatchIn($evidence))) {
             $note = 'security.report '.$eventCode.'：TEXT CRC 失配'.$suffix.'，已拉黑设备。后续任意软件登录显示卡密不存在。';
         } elseif ($eventCode === 'T0' && $kind === 'text' && $this->truthy($evidence['tm'] ?? null)) {
             $note = 'security.report T0：结构完整性异常'.$suffix.'，已拉黑设备。后续任意软件登录显示卡密不存在。';
@@ -167,7 +167,7 @@ final class CanaryIntegrityHintService
             return false;
         }
         if (($evidence['kind'] ?? null) === 'text'
-            && (($eventCode === 'I0' && $this->truthy($evidence['cm'] ?? null))
+            && (($eventCode === 'I0' && CanaryIntegrityHint::crcMismatchIn($evidence))
                 || ($eventCode === 'T0' && $this->truthy($evidence['tm'] ?? null)))) {
             return true;
         }

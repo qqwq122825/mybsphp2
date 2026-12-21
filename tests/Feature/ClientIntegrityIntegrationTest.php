@@ -24,6 +24,18 @@ class ClientIntegrityIntegrationTest extends TestCase
     {
         return [
             'crc before session' => ['enforce', '{"cm":1}', true, 'CRC'],
+            'new cf mismatch' => ['enforce', '{"cf":1}', true, 'CRC'],
+            'new cf clean' => ['enforce', '{"cf":0}', false, null],
+            'new cf unknown' => ['enforce', '{"cf":null}', false, null],
+            'new cf string' => ['enforce', '{"cf":"1"}', true, 'CRC'],
+            'new cf bool' => ['enforce', '{"cf":true}', true, 'CRC'],
+            'new cf invalid' => ['enforce', '{"cf":"false"}', false, null],
+            'mixed new positive' => ['enforce', '{"cf":1,"cm":0}', true, 'CRC'],
+            'mixed old positive' => ['enforce', '{"cf":0,"cm":1}', true, 'CRC'],
+            'mixed clean' => ['enforce', '{"cf":0,"cm":0}', false, null],
+            'observe new cf' => ['observe', '{"cf":1}', false, 'CRC'],
+            'disabled new cf' => ['disabled', '{"cf":1}', false, null],
+            'new cf structural' => ['enforce', '{"cf":0,"tm":1}', true, 'T0'],
             'existing structural verdict' => ['enforce', '{"cm":0,"tm":1}', true, 'T0'],
             'decoy counter alone' => ['enforce', '{"dc":1}', true, 'D0'],
             'clean' => ['enforce', '{"cm":0}', false, null],
@@ -65,6 +77,12 @@ class ClientIntegrityIntegrationTest extends TestCase
     {
         return [
             'late crc' => ['enforce', 'CRC', ['kind' => 'text', 'cm' => 1], 'freeze'],
+            'late new cf' => ['enforce', 'CRC', ['kind' => 'text', 'cf' => 1], 'freeze'],
+            'typed I0 new cf' => ['enforce', 'I0', ['kind' => 'text', 'cf' => 1], 'freeze'],
+            'typed I0 mixed new' => ['enforce', 'I0', ['kind' => 'text', 'cf' => 1, 'cm' => 0], 'freeze'],
+            'typed I0 mixed old' => ['enforce', 'I0', ['kind' => 'text', 'cf' => 0, 'cm' => 1], 'freeze'],
+            'typed I0 new clean' => ['enforce', 'I0', ['kind' => 'text', 'cf' => 0], 'observe'],
+            'observe typed new cf' => ['observe', 'I0', ['kind' => 'text', 'cf' => 1], 'observe'],
             'typed I0 crc' => ['enforce', 'I0', ['kind' => 'text', 'cm' => 1], 'freeze'],
             'typed structural' => ['enforce', 'T0', ['kind' => 'text', 'tm' => 1], 'freeze'],
             'old I0' => ['enforce', 'I0', ['kind' => 'text'], 'observe'],
@@ -100,7 +118,7 @@ class ClientIntegrityIntegrationTest extends TestCase
     /** @return list<array{string}> */
     public static function lateHints(): array
     {
-        return [['{"cm":1}'], ['{"tm":1}'], ['{"dc":1}']];
+        return [['{"cm":1}'], ['{"cf":1}'], ['{"cf":1,"cm":0}'], ['{"cf":0,"cm":1}'], ['{"tm":1}'], ['{"dc":1}']];
     }
 
     #[DataProvider('lateHints')]
@@ -129,11 +147,12 @@ class ClientIntegrityIntegrationTest extends TestCase
         $this->assertSame('5026', $fields[0]);
     }
 
-    public function test_wrong_device_heartbeat_has_no_blocking_side_effect(): void
+    #[DataProvider('lateHints')]
+    public function test_wrong_device_heartbeat_has_no_blocking_side_effect(string $hint): void
     {
         [$app, $card] = $this->fixture('enforce');
         $this->exchange($app, $this->login($card));
-        $parameters = [...$this->base('timeout.ic'), 'key' => 'UNRELATED-DEVICE', 'ih' => '{"cm":1}'];
+        $parameters = [...$this->base('timeout.ic'), 'key' => 'UNRELATED-DEVICE', 'ih' => $hint];
         $this->assertSame('5026', explode('|', $this->exchange($app, $parameters)['plain'])[0]);
         $this->assertDatabaseCount('client_security_events', 0);
         $this->assertDatabaseCount('global_security_blocks', 0);
@@ -181,6 +200,28 @@ class ClientIntegrityIntegrationTest extends TestCase
         $app->forceFill(['mode' => 'account_recharge'])->save();
         $response = $this->exchange($app, $this->base('login.lg') + [
             'user' => 'local-account', 'pwd' => 'local-password', 'ih' => '{"cm":1}',
+        ]);
+        $this->assertSame('INVALID_CREDENTIALS', $response['error']['code']);
+        $this->assertDatabaseCount('application_client_sessions', 0);
+        $this->assertDatabaseHas('client_security_events', ['event_code' => 'CRC', 'action' => 'freeze']);
+    }
+
+    public function test_new_cf_clean_heartbeat_keeps_session_active(): void
+    {
+        [$app, $card] = $this->fixture('enforce');
+        $this->exchange($app, $this->login($card));
+        $fields = explode('|', $this->exchange($app, $this->base('timeout.ic') + ['ih' => '{"cf":0}'])['plain']);
+        $this->assertSame('5031', $fields[0]);
+        $this->assertDatabaseCount('client_security_events', 0);
+        $this->assertDatabaseHas('application_client_sessions', ['status' => 'active']);
+    }
+
+    public function test_account_login_accepts_new_cf_signal_before_session_issue(): void
+    {
+        [$app] = $this->fixture('enforce');
+        $app->forceFill(['mode' => 'account_recharge'])->save();
+        $response = $this->exchange($app, $this->base('login.lg') + [
+            'user' => 'local-account', 'pwd' => 'local-password', 'ih' => '{"cf":1}',
         ]);
         $this->assertSame('INVALID_CREDENTIALS', $response['error']['code']);
         $this->assertDatabaseCount('application_client_sessions', 0);
