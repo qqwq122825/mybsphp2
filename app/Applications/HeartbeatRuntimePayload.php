@@ -12,8 +12,13 @@ final class HeartbeatRuntimePayload
         $empty = ['', '', '', ''];
         $hint = strlen($rawHint) <= 512 ? json_decode($rawHint, true) : null;
         if ($requested !== '1' || ! is_array($hint)
-            || ! array_key_exists('cm', $hint) || ! in_array($hint['cm'], [0, false], true)
             || ! empty($hint['tm']) || ! empty($hint['dc']) || ! empty($hint['c'])) {
+            return $empty;
+        }
+        // New clients send cf; old clients send cm. Require an explicit clean
+        // flag, and never let either field hide a mismatch or unknown value.
+        $crcFlags = array_intersect_key($hint, ['cf' => true, 'cm' => true]);
+        if ($crcFlags === [] || array_filter($crcFlags, static fn (mixed $value): bool => ! in_array($value, [0, false], true))) {
             return $empty;
         }
         $parts = array_map('trim', explode(',', trim($application->verificationData())));

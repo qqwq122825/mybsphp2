@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Security\CanaryIntegrityHint;
+use App\Security\CanaryIntegrityHintService;
 use PHPUnit\Framework\TestCase;
 
 class CanaryIntegrityHintTest extends TestCase
@@ -48,5 +49,39 @@ class CanaryIntegrityHintTest extends TestCase
         $this->assertFalse($hint->decoyConfirmed);
         $this->assertTrue($hint->hasRealSlot());
         $this->assertStringContainsString('真槽完整性异常仅观察', $hint->observeNote());
+    }
+
+    public function test_cf_and_legacy_cm_are_equivalent_strict_aliases(): void
+    {
+        $cases = [
+            [['cf' => 1], true], [['cm' => 1], true],
+            [['cf' => '1'], true], [['cf' => true], true], [['cf' => 'true'], true],
+            [['cf' => 1, 'cm' => 0], true], [['cf' => 0, 'cm' => 1], true],
+            [['cf' => null, 'cm' => 1], true], [['cf' => 1, 'cm' => null], true],
+            [['cf' => 0], false], [['cf' => 0, 'cm' => 0], false],
+            [['cf' => null], false], [['cf' => false], false], [['cf' => 'false'], false],
+            [['cf' => 2], false], [['cf' => []], false], [[], false],
+        ];
+        foreach ($cases as [$data, $expected]) {
+            $hint = CanaryIntegrityHint::parse(json_encode($data, JSON_THROW_ON_ERROR));
+            $this->assertSame($expected, $hint->crcMismatch);
+            $this->assertSame($expected, $hint->present);
+            $this->assertSame($expected ? 1 : 0, $hint->evidence('login.ih')['cf']);
+            $this->assertArrayNotHasKey('cm', $hint->evidence('login.ih'));
+        }
+    }
+
+    public function test_report_policy_accepts_both_aliases_without_changing_modes_or_kind(): void
+    {
+        $service = (new \ReflectionClass(CanaryIntegrityHintService::class))->newInstanceWithoutConstructor();
+        foreach ([['cf' => 1], ['cm' => 1], ['cf' => 1, 'cm' => 0], ['cf' => 0, 'cm' => 1]] as $signal) {
+            $evidence = ['kind' => 'text'] + $signal;
+            $this->assertTrue($service->shouldFreezeReport('I0', 'observe', 'enforce', $evidence));
+            $this->assertFalse($service->shouldFreezeReport('I0', 'observe', 'observe', $evidence));
+            $this->assertFalse($service->shouldFreezeReport('I0', 'observe', 'disabled', $evidence));
+            $this->assertFalse($service->shouldFreezeReport('I0', 'observe', 'enforce', ['kind' => 'imp'] + $signal));
+            $this->assertStringContainsString('TEXT CRC', $service->classifyReport('I0', $evidence)['note']);
+        }
+        $this->assertFalse($service->shouldFreezeReport('I0', 'observe', 'enforce', ['kind' => 'text', 'cf' => 0]));
     }
 }

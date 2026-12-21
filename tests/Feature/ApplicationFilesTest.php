@@ -536,6 +536,42 @@ class ApplicationFilesTest extends TestCase
         $this->assertSame('active', ApplicationClientSession::query()->sole()->status);
     }
 
+    public function test_cf_alias_clean_runtime_heartbeat_releases_values(): void
+    {
+        $this->software->forceFill(['payload_value_ciphertext' => '0x1,0x2,0x3'])->save();
+        $this->software->riskPolicy()->create(['enabled' => false, 'security_report_mode' => 'observe']);
+        foreach (['{"cm":0}', '{"cf":0}', '{"cf":false}', '{"cf":0,"cm":0}'] as $hint) {
+            $fields = explode('|', $this->securityExchange(['api' => 'timeout.lg', 'runtime_request' => '1', 'ih' => $hint]));
+            $this->assertSame('5031', $fields[0]);
+            $this->assertSame('runtime-v1', $fields[9]);
+            foreach ([1, 2, 3] as $index => $value) {
+                $this->assertSame($value, app(DailyVerificationCodec::class)->decryptUInt32($fields[6 + $index]));
+            }
+        }
+    }
+
+    public function test_cf_alias_mismatch_never_releases_values_in_observe_mode(): void
+    {
+        $this->software->forceFill(['payload_value_ciphertext' => '0x1,0x2,0x3'])->save();
+        $this->software->riskPolicy()->create(['enabled' => false, 'security_report_mode' => 'observe']);
+        foreach (['{"cf":1}', '{"cm":1}', '{"cf":1,"cm":0}', '{"cf":0,"cm":1}'] as $hint) {
+            $fields = explode('|', $this->securityExchange(['api' => 'timeout.lg', 'runtime_request' => '1', 'ih' => $hint]));
+            $this->assertSame('5031', $fields[0]);
+            $this->assertSame(['', '', '', ''], array_slice($fields, 6));
+        }
+        $this->assertSame('active', ApplicationClientSession::query()->sole()->status);
+    }
+
+    public function test_cf_alias_mismatch_keeps_existing_enforce_behavior(): void
+    {
+        $this->software->forceFill(['payload_value_ciphertext' => '0x1,0x2,0x3'])->save();
+        $this->software->riskPolicy()->create(['enabled' => false, 'security_report_mode' => 'enforce']);
+        $fields = explode('|', $this->securityExchange(['api' => 'timeout.lg', 'runtime_request' => '1', 'ih' => '{"cf":1}']));
+        $this->assertSame('5026', $fields[0]);
+        $this->assertSame(['', '', '', '卡密不存在'], array_slice($fields, 6));
+        $this->assertSame('security_blocked', ApplicationClientSession::query()->sole()->status);
+    }
+
     public function test_runtime_heartbeat_accepts_cm_without_role_and_ignores_legacy_role_labels(): void
     {
         $this->software->forceFill(['payload_value_ciphertext' => '0x16a627b0,0x21ADEC,0x610A0'])->save();
