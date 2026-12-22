@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Audit\AuditEvent;
 use App\Audit\AuditLogger;
+use App\Files\TipaPackage;
 use App\Models\Application;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -13,7 +14,6 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Throwable;
-use ZipArchive;
 
 final class AdminTipaController extends Controller
 {
@@ -44,10 +44,7 @@ final class AdminTipaController extends Controller
             return response()->json(['message' => '请检查文件。', 'errors' => $validator->errors()], 422);
         }
         $file = $request->file('file');
-        if (! class_exists(ZipArchive::class)) {
-            return response()->json(['message' => '服务器未安装 PHP ZIP 扩展。'], 503);
-        }
-        if (! $this->isPackage($file->getPathname())) {
+        if (! TipaPackage::valid($file->getPathname())) {
             $message = '无效的 TIPA 包，请检查文件是否完整。';
 
             return response()->json(['message' => $message, 'errors' => ['file' => [$message]]], 422);
@@ -74,26 +71,6 @@ final class AdminTipaController extends Controller
         }
 
         return response()->json(['public_id' => $id], 201);
-    }
-
-    // Check the package layout without extracting untrusted entries.
-    private function isPackage(string $path): bool
-    {
-        $zip = new ZipArchive;
-        if ($zip->open($path, ZipArchive::RDONLY) !== true) {
-            return false;
-        }
-        try {
-            for ($i = 0; $i < $zip->numFiles; $i++) {
-                if (preg_match('~^Payload/[^/]+\.app/Info\.plist\z~', $zip->getNameIndex($i))) {
-                    return true;
-                }
-            }
-
-            return false;
-        } finally {
-            $zip->close();
-        }
     }
 
     public function issue(Request $request, string $adminPath, Application $application, string $tipa): JsonResponse
