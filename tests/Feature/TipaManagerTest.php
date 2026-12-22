@@ -165,10 +165,10 @@ class TipaManagerTest extends TestCase
         $this->assertTrue($response->headers->hasCacheControlDirective('no-store'));
         $this->assertTrue($response->headers->hasCacheControlDirective('private'));
         $this->assertSame($bytes, file_get_contents($response->baseResponse->getFile()->getPathname()));
-        $this->get($url)->assertGone();
+        $this->get($url)->assertGone()->assertContent('该链接已不可用');
         $this->get($second)->assertOk();
         $this->travel(1)->second();
-        $this->get($unused)->assertGone();
+        $this->get($unused)->assertGone()->assertContent('该链接已不可用');
         $this->assertDatabaseHas('tipa_links', ['token_hash' => hash('sha256', basename($unused)), 'used_at' => null]);
     }
 
@@ -184,8 +184,8 @@ class TipaManagerTest extends TestCase
         $this->assertDatabaseCount('tipa_links', 0);
         $this->assertDatabaseCount('tipa_files', 0);
         Storage::disk('local')->assertMissing($path);
-        $this->get($url)->assertGone();
-        $this->get($another)->assertGone();
+        $this->get($url)->assertGone()->assertContent('该链接已不可用');
+        $this->get($another)->assertGone()->assertContent('该链接已不可用');
     }
 
     public function test_deleted_application_cannot_serve_a_live_link(): void
@@ -193,6 +193,6 @@ class TipaManagerTest extends TestCase
         $this->login();
         $url = $this->issue($this->upload());
         $this->software->delete();
-        $this->get($url)->assertGone();
+        $this->get($url)->assertGone()->assertContent('该链接已不可用');
     }
 }

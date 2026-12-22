@@ -32,7 +32,7 @@ final class TipaDownloadController extends Controller
             ->whereNull('applications.deleted_at')->where('tipa_links.expires_at', '>', now())
             ->first(['tipa_files.path', 'tipa_files.original_name']);
         $disk = Storage::disk('local');
-        $gone = response('链接已失效或已使用，请联系发送人重新生成。', 410, $headers);
+        $gone = response('该链接已不可用', 410, $headers);
         if (! $file || ! $disk->exists($file->path)) {
             return $gone;
         }
