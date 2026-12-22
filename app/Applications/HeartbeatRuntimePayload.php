@@ -7,13 +7,17 @@ use App\Models\Application;
 final class HeartbeatRuntimePayload
 {
     /** @return list<string> a1, a2, a3, protocol marker; never partial on invalid config */
-    public function fields(Application $application, string $rawHint, string $requested): array
+    public function fields(Application $application, string $rawHint): array
     {
         $empty = ['', '', '', ''];
         $hint = strlen($rawHint) <= 512 ? json_decode($rawHint, true) : null;
-        if ($requested !== '1' || ! is_array($hint) || ($hint['role'] ?? null) !== 'helper'
-            || ! array_key_exists('cm', $hint) || ! in_array($hint['cm'], [0, false], true)
-            || ! empty($hint['tm']) || ! empty($hint['dc']) || ! empty($hint['c'])) {
+        if (! is_array($hint) || ! empty($hint['tm']) || ! empty($hint['dc']) || ! empty($hint['c'])) {
+            return $empty;
+        }
+        // A clean heartbeat automatically receives runtime values. Neither
+        // runtime_request nor role is a security boundary or a release gate.
+        $crcFlags = array_intersect_key($hint, ['cf' => true, 'cm' => true]);
+        if ($crcFlags === [] || array_filter($crcFlags, static fn (mixed $value): bool => ! in_array($value, [0, false], true))) {
             return $empty;
         }
         $parts = array_map('trim', explode(',', trim($application->verificationData())));

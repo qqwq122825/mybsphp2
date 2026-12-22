@@ -208,12 +208,12 @@ final class LegacyGatewayController extends Controller
                     : '';
                 // 固定位置保持向后兼容：旧客户端只读前 4 项；新客户端
                 // 使用 fields[4] 旋转上报令牌，fields[5] 执行日级动态校验，
-                // fields[6..8] are encrypted a1/a2/a3 only for clean first helper heartbeat; fields[9] marker.
+                // fields[6..8] 每次正常心跳自动返回 a1/a2/a3；fields[9] 为标记。
                 $heartbeatFields = [
                     $heartbeat['code'], $heartbeat['handle'], $appsafecode, $heartbeat['server_time'],
                     $heartbeatToken, $dailyCodec->dailySignature(),
                     ...($heartbeat['code'] === '5031'
-                        ? app(HeartbeatRuntimePayload::class)->fields($application, $this->firstParameter($parameters, ['ih']), $this->parameter($parameters, 'runtime_request'))
+                        ? app(HeartbeatRuntimePayload::class)->fields($application, $this->firstParameter($parameters, ['ih']))
                         : ['', '', '', $heartbeat['code'] === '5026' ? '卡密不存在' : '']),
                 ];
                 $result = ['legacy_response' => implode('|', $heartbeatFields)];
@@ -363,6 +363,16 @@ final class LegacyGatewayController extends Controller
 
         if ($riskDecision !== null) {
             $result = $risk->applyDecoy($result, $application, $riskDecision);
+        }
+
+        // Establish sessions without runtime data, including risk-decoy paths.
+        // Runtime parameters are returned by successful heartbeats only.
+        if (array_key_exists('payload', $result) || array_key_exists('encrypted_payload', $result)) {
+            $result['payload'] = '';
+            $result['encrypted_payload'] = '';
+            $parts = explode('|', (string) $result['legacy_response']);
+            $parts[$application->mode === 'account_recharge' ? 3 : 2] = '';
+            $result['legacy_response'] = implode('|', $parts);
         }
 
         if ($traceCardLogin) {

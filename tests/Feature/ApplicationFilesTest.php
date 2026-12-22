@@ -536,11 +536,11 @@ class ApplicationFilesTest extends TestCase
         $this->assertSame('active', ApplicationClientSession::query()->sole()->status);
     }
 
-    public function test_first_helper_heartbeat_releases_three_values_but_periodic_or_bad_crc_does_not(): void
+    public function test_every_clean_heartbeat_releases_three_values_without_request_or_role_flags(): void
     {
         $this->software->forceFill(['payload_value_ciphertext' => '0x16a627b0,0x21ADEC,0x610A0'])->save();
         $this->software->riskPolicy()->create(['enabled' => false, 'security_report_mode' => 'observe']);
-        $base = ['api' => 'timeout.lg', 'runtime_request' => '1', 'ih' => '{"cm":0,"role":"helper"}'];
+        $base = ['api' => 'timeout.lg', 'ih' => '{"cf":0}'];
         $fields = explode('|', $this->securityExchange($base));
         $this->assertSame('5031', $fields[0]);
         $this->assertSame('runtime-v1', $fields[9]);
@@ -548,7 +548,21 @@ class ApplicationFilesTest extends TestCase
             $this->assertSame($value, app(DailyVerificationCodec::class)->decryptUInt32($fields[6 + $index]));
         }
         foreach ([
-            ['runtime_request' => '0'], ['ih' => ''], ['ih' => '{"cm":0,"role":"launcher"}'],
+            [], ['runtime_request' => '0'], ['runtime_request' => '1'],
+            ['ih' => '{"cm":0}'], ['ih' => '{"cf":false}'],
+            ['ih' => '{"cf":0,"cm":0}'], ['ih' => '{"cm":0,"role":"launcher"}'],
+        ] as $changes) {
+            $fields = explode('|', $this->securityExchange(array_replace($base, $changes)));
+            $this->assertSame('5031', $fields[0]);
+            $this->assertSame('runtime-v1', $fields[9]);
+            foreach ([0x16A627B0, 0x21ADEC, 0x610A0] as $index => $value) {
+                $this->assertSame($value, app(DailyVerificationCodec::class)->decryptUInt32($fields[6 + $index]));
+            }
+        }
+        foreach ([
+            ['ih' => ''], ['ih' => 'invalid'], ['ih' => '{"cf":null}'],
+            ['ih' => '{"cf":"0"}'], ['ih' => '{"cf":0,"cm":1}'],
+            ['ih' => '{"cf":1,"cm":0}'], ['ih' => '{"cf":0,"tm":1}'],
             ['ih' => '{"cm":1,"role":"helper"}'], ['ih' => '{"role":"helper"}'],
             ['ih' => '{"cm":0,"tm":1,"role":"helper"}'],
         ] as $changes) {
@@ -565,7 +579,7 @@ class ApplicationFilesTest extends TestCase
 
     public function test_invalid_runtime_config_cannot_partially_release_values(): void
     {
-        $base = ['api' => 'timeout.lg', 'runtime_request' => '1', 'ih' => '{"cm":0,"role":"helper"}'];
+        $base = ['api' => 'timeout.lg', 'ih' => '{"cf":0}'];
         foreach (['', '0x0', '0x100000000', '0x1,0x2', '0x1,<bad>,0x3'] as $config) {
             $this->software->forceFill(['payload_value_ciphertext' => $config])->save();
             $this->assertSame(['', '', '', ''], array_slice(explode('|', $this->securityExchange($base)), 6));
