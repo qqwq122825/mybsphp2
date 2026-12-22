@@ -336,6 +336,87 @@
         showWindowDialog(event.target);
     });
 
+    // Git-only deployments can fall back to the native form until Vite is rebuilt.
+    const initializeNativeTipa = (panel) => {
+        const root = panel?.querySelector('[data-tipa-native]');
+        if (!root || !root.closest('[data-software-config-native]') || root.dataset.ready || document.documentElement.hasAttribute('data-admin-preview')) return;
+        const { url, csrf } = JSON.parse(panel.querySelector('[data-tipa-config]').textContent);
+        const file = root.querySelector('input[type=file]');
+        const status = root.querySelector('[role=status]');
+        const result = root.querySelector('[data-result]');
+        const rows = root.querySelector('[data-rows]');
+        const prev = root.querySelector('[data-prev]');
+        const next = root.querySelector('[data-next]');
+        let page = 1;
+        let busy = false;
+        const send = async (path, method = 'GET', body) => {
+            const response = await fetch(url + path, {
+                method, body, cache: 'no-store', headers: { Accept: 'application/json', 'X-CSRF-TOKEN': csrf },
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(Object.values(data.errors || {}).flat().join('；') || data.message || '操作失败');
+            return data;
+        };
+        const run = async action => {
+            if (busy) return;
+            busy = true;
+            status.textContent = '正在处理…';
+            try {
+                await action();
+                status.textContent = '';
+            } catch (e) {
+                status.textContent = e.message || '操作失败，请重试';
+            } finally { busy = false; }
+        };
+        const load = async number => {
+            const listing = await send('?page=' + number);
+            page = listing.page;
+            prev.disabled = page <= 1;
+            next.disabled = page * listing.per_page >= listing.total;
+            rows.textContent = listing.rows.length ? '' : '暂无 TIPA 文件';
+            for (const item of listing.rows) {
+                const line = document.createElement('p');
+                line.textContent = item.original_name + ' · ' + item.created_at + ' ';
+                const button = (label, action) => {
+                    const el = document.createElement('button');
+                    el.type = 'button';
+                    el.className = 'button';
+                    el.textContent = label;
+                    el.onclick = () => run(action);
+                    line.append(el);
+                };
+                button('生成一次性链接', async () => {
+                    const link = await send('/' + item.public_id + '/links', 'POST');
+                    result.querySelector('span').textContent = item.original_name + ' · 最晚有效至 ' + link.expires_at + '（北京时间），请复制：';
+                    const input = result.querySelector('input');
+                    input.value = link.url;
+                    result.hidden = false;
+                    input.select();
+                });
+                button('删除', async () => {
+                    if (!window.confirm('删除「' + item.original_name + '」并作废该文件的全部链接？')) return;
+                    await send('/' + item.public_id, 'DELETE');
+                    result.hidden = true;
+                    result.querySelector('input').value = '';
+                    await load(page > 1 && listing.rows.length === 1 ? page - 1 : page);
+                });
+                rows.append(line);
+            }
+        };
+        root.querySelector('[data-upload]').onclick = () => run(async () => {
+            if (!file.files.length) throw new Error('请先选择 .tipa 文件');
+            const body = new FormData();
+            body.append('file', file.files[0]);
+            await send('', 'POST', body);
+            file.value = '';
+            await load(1);
+        });
+        prev.onclick = () => run(() => load(page - 1));
+        next.onclick = () => run(() => load(page + 1));
+        root.dataset.ready = '1';
+        run(() => load(1));
+    };
+
     const initializeConfigTabs = (scope = document, useBrowserHash = true) => {
         const configForm = scope.querySelector('[data-config-form]');
         if (!(configForm instanceof HTMLElement) || configForm.dataset.configTabsReady === '1') return;
@@ -354,9 +435,10 @@
             });
             configPanels.forEach((panel) => {
                 panel.hidden = panel.dataset.configPanel !== name;
+                if (!panel.hidden && name === 'tipa') initializeNativeTipa(panel);
             });
             configForm.querySelectorAll('[data-config-submit-bar]').forEach((bar) => {
-                bar.style.display = ['proxy', 'files'].includes(name) ? 'none' : '';
+                bar.style.display = ['proxy', 'files', 'tipa'].includes(name) ? 'none' : '';
             });
             if (useBrowserHash && updateHash) history.replaceState(null, '', `#${name}`);
             configForm.dispatchEvent(new CustomEvent('workspace:config-tab', {

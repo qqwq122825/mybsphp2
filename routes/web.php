@@ -15,6 +15,7 @@ use App\Http\Controllers\AdminQuickOperationController;
 use App\Http\Controllers\AdminRiskControlController;
 use App\Http\Controllers\AdminSystemLogController;
 use App\Http\Controllers\AdminSystemSettingController;
+use App\Http\Controllers\AdminTipaController;
 use App\Http\Controllers\AgentAuthController;
 use App\Http\Controllers\AgentPortalController;
 use App\Http\Controllers\InstallController;
@@ -203,6 +204,14 @@ Route::prefix('{adminPath}')
             Route::get('/applications/{application}/edit', [AdminApplicationController::class, 'edit'])
                 ->middleware('can:'.AdminPermission::ApplicationsUpdate->value)
                 ->name('admin.applications.edit');
+            Route::prefix('applications/{application}/tipa')->name('admin.tipa.')
+                ->middleware('can:'.AdminPermission::ApplicationsUpdate->value)
+                ->group(function (): void {
+                    Route::get('/', [AdminTipaController::class, 'index'])->name('index');
+                    Route::post('/', [AdminTipaController::class, 'store'])->name('store');
+                    Route::post('/{tipa}/links', [AdminTipaController::class, 'issue'])->whereUlid('tipa')->name('issue');
+                    Route::delete('/{tipa}', [AdminTipaController::class, 'destroy'])->whereUlid('tipa')->name('destroy');
+                });
             Route::get('/applications/{application}/files', [\App\Http\Controllers\AdminApplicationFileController::class, 'index'])
                 ->middleware('can:'.AdminPermission::ApplicationsUpdate->value)
                 ->name('admin.applications.files.index');

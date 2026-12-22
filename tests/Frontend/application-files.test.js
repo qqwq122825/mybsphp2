@@ -31,8 +31,8 @@ test('Element Plus file manager compiles and does not shadow the page prop', () 
 test('file tab hides the unrelated save button in both form implementations', () => {
     const form = readFileSync(new URL('../../resources/js/admin-ui/SoftwareForm.vue', import.meta.url), 'utf8');
     const native = readFileSync(new URL('../../public/assets/js/mybsphp.js', import.meta.url), 'utf8');
-    assert.match(form, /!\['proxy', 'files'\]\.includes\(activeTab\)/);
-    assert.match(native, /\['proxy', 'files'\]\.includes\(name\)/);
+    assert.match(form, /!\['proxy', 'files', 'tipa'\]\.includes\(activeTab\)/);
+    assert.match(native, /\['proxy', 'files', 'tipa'\]\.includes\(name\)/);
 });
 
 test('default-file upload has no manual identifiers and retains only file input', () => {

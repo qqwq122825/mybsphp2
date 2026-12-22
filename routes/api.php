@@ -35,3 +35,7 @@ Route::prefix('/v2/software/{application:code}/peer-presence')->middleware('thro
 // File metadata is available only through the existing encrypted AppEn api=file.get.
 Route::get('/v2/apps/{application}/files/{file}/download', [\App\Http\Controllers\ClientFileController::class, 'download'])
     ->middleware(['client.enabled', 'signed', 'throttle:60,1'])->name('client.files.download');
+
+// Public bearer link, separate from authenticated client file updates.
+Route::get('/tipa/{token}', \App\Http\Controllers\TipaDownloadController::class)
+    ->where('token', '[a-f0-9]{64}')->middleware('throttle:60,1')->name('tipa.download');

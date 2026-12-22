@@ -86,6 +86,7 @@
                 ? 'proxy' : ($errors->has('peer_display_enabled') ? 'entertainment' : ($communicationError ? 'communication' : ($limitError ? 'limits' : 'basic')));
             if (request('config_tab') === 'files' || ($errors->hasAny(['file', 'file_key', 'version']) || (old('file_key') !== null && $errors->has('enabled')))) $defaultConfigTab = 'files';
             if (request('config_tab') === 'entertainment' && ! $errors->any()) $defaultConfigTab = 'entertainment';
+            if (request('config_tab') === 'tipa' && ! $errors->any()) $defaultConfigTab = 'tipa';
         @endphp
         <div class="software-config-form" data-config-form
              data-default-config-tab="{{ $defaultConfigTab }}">
@@ -116,6 +117,9 @@
                 </button>
                 <button type="button" role="tab" data-config-tab="files" aria-controls="software-panel-files">
                     <span>06</span><strong>文件管理</strong><small>更新包和配置文件</small>
+                </button>
+                <button type="button" role="tab" data-config-tab="tipa" aria-controls="software-panel-tipa">
+                    <span>07</span><strong>TIPA 管理</strong><small>一次性下载链接</small>
                 </button>
             </nav>
 
@@ -343,7 +347,7 @@
             </section>
             </div>
 
-            <div class="form-submit-bar" data-config-submit-bar @if(in_array($defaultConfigTab, ['proxy', 'files'], true)) style="display:none" @endif>
+            <div class="form-submit-bar" data-config-submit-bar @if(in_array($defaultConfigTab, ['proxy', 'files', 'tipa'], true)) style="display:none" @endif>
                 <span>保存后立即应用当前软件的全部配置。</span>
                 <button class="button button-primary" type="submit">确认保存</button>
             </div>
@@ -351,6 +355,9 @@
 
             @include('admin.applications.proxy-link')
             @include('admin.applications.files')
+            <div class="admin-form-grid software-config-panel" id="software-panel-tipa" role="tabpanel" data-config-panel="tipa" hidden>
+                @include('admin.applications.tipa')
+            </div>
 
         </div>
     @endif
