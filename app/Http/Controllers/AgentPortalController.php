@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Audit\AuditEvent;
 use App\Audit\AuditLogger;
+use App\Auth\AgentSupportSession;
 use App\Cards\CardCredentialHasher;
 use App\Cards\CardGenerationService;
 use App\Cards\CardOperationLogger;
+use App\Files\TipaLinkIssuer;
 use App\Install\InstallationManager;
 use App\Models\Administrator;
 use App\Models\AgentTransaction;
@@ -264,6 +266,54 @@ final class AgentPortalController extends Controller
         };
 
         return back()->with('success', $message);
+    }
+
+    public function tipa(Request $request): View
+    {
+        $agent = $this->agent();
+        $query = Application::query()->where('status', 'active')
+            ->whereExists(fn ($files) => $files->selectRaw('1')->from('tipa_files')
+                ->whereColumn('tipa_files.application_id', 'applications.id'));
+        $this->limitToAssignedApplications($query, $agent, 'applications.id');
+        $apps = $query->orderBy('name')->orderBy('id')->get(['id', 'public_id', 'name', 'code']);
+        $selected = $apps->first();
+        if ($request->filled('software')) {
+            $selected = $apps->firstWhere('public_id', '===', $request->query('software'));
+            abort_unless($selected, 404);
+        }
+        $readOnly = (bool) $request->attributes->get(AgentSupportSession::ATTRIBUTE);
+        $files = $selected ? DB::table('tipa_files')->where('application_id', $selected->id)
+            ->latest('id')->paginate(20, ['public_id', 'original_name', 'size', 'created_at']) : null;
+
+        return view('agent.tipa', [
+            ...$this->layout($agent),
+            'tipa' => [
+                'readOnly' => $readOnly,
+                'apps' => $apps->map(fn (Application $app) => [
+                    'label' => $app->name.' · '.$app->code,
+                    'url' => route('agent.tipa.index', ['software' => $app->public_id]),
+                ])->values(),
+                'selected' => $selected ? route('agent.tipa.index', ['software' => $selected->public_id]) : null,
+                'rows' => $files?->getCollection()->map(fn ($file) => [
+                    'id' => $file->public_id,
+                    'name' => $file->original_name,
+                    'size' => $file->size,
+                    'time' => CarbonImmutable::parse($file->created_at)->setTimezone('Asia/Shanghai')->toDateTimeString(),
+                    'issue' => $readOnly ? null : route('agent.tipa.issue', ['application' => $selected, 'tipa' => $file->public_id]),
+                ]) ?? [],
+                'total' => $files?->total() ?? 0,
+                'page' => $files?->currentPage() ?? 1,
+                'perPage' => $files?->perPage() ?? 20,
+            ],
+        ]);
+    }
+
+    public function issueTipa(Request $request, Application $application, string $tipa, TipaLinkIssuer $issuer): JsonResponse
+    {
+        abort_unless($application->status === 'active'
+            && $this->canAccessApplication($this->agent(), (int) $application->id), 404);
+
+        return $issuer->issue($request, $application, $tipa, asAgent: true);
     }
 
     public function purchase(): View

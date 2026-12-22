@@ -22,7 +22,7 @@ const navigationTemplate = ['el-aside', 'el-tabs'].map(tag => {
     return node.loc.source;
 }).join('');
 const render = compile(`<div>${navigationTemplate}</div>`);
-const labels = ['中控台', '卡管理', '卡密查询', '余额制卡', '财务管理'];
+const labels = ['中控台', '卡管理', '卡密查询', '余额制卡', 'TIPA 下载', '财务管理'];
 const wrapper = tag => ({ setup: (_, { slots }) => () => h(tag, slots.default?.()) });
 
 async function navigation({ mobile = false, login = false, collapsed = false } = {}) {
@@ -56,7 +56,7 @@ test('desktop active destination uses an unambiguous primary background', () => 
     assert.match(styles, /color:\s*var\(--el-color-white\)/);
 });
 
-test('mobile agent pages keep all five top destinations without a sidebar', async () => {
+test('mobile agent pages keep all six top destinations without a sidebar', async () => {
     const document = await navigation({ mobile: true });
     assert.equal(document.querySelectorAll('aside').length, 0);
     assert.deepEqual([...document.querySelectorAll('section button')].map(node => node.textContent), labels);
@@ -72,4 +72,18 @@ test('agent login pages do not expose either navigation surface', async () => {
 test('collapsing the desktop sidebar does not recreate the duplicate tabs', async () => {
     const document = await navigation({ collapsed: true });
     assert.equal(document.querySelectorAll('aside, section').length, 0);
+});
+
+test('TIPA page preserves authorized version endpoints without a download URL', async () => {
+    const { readAgent } = await import('../../resources/js/agent-ui/read-agent.js');
+    const tipa = { apps: [{ label: 'Demo', url: '/agent/tipa?software=A' }], selected: '/agent/tipa?software=A',
+        rows: ['new', 'old'].map(id => ({ id, issue: '/agent/tipa/A/' + id + '/links' })) };
+    const dom = new JSDOM('<meta name="csrf-token" content="fixture"><div data-element-agent><div class="agent-account-menu"><form action="/agent/logout"></form></div><main class="agent-main"><script type="application/json" data-agent-tipa>' + JSON.stringify(tipa) + '</script></main></div>', { url: 'https://example.test/agent/tipa' });
+    const page = readAgent(dom.window.document.querySelector('[data-element-agent]'));
+    assert.equal(page.kind, 'tipa');
+    assert.equal(page.csrf, 'fixture');
+    assert.deepEqual(page.tipa, tipa);
+    assert.equal(page.form, null);
+    assert.equal(page.table, null);
+    dom.window.close();
 });

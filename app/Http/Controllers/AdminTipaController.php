@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Audit\AuditEvent;
 use App\Audit\AuditLogger;
+use App\Files\TipaLinkIssuer;
 use App\Files\TipaPackage;
 use App\Models\Application;
 use Illuminate\Http\JsonResponse;
@@ -75,22 +76,7 @@ final class AdminTipaController extends Controller
 
     public function issue(Request $request, string $adminPath, Application $application, string $tipa): JsonResponse
     {
-        return DB::transaction(function () use ($application, $tipa, $request) {
-            $file = $this->lockedFile($application, $tipa);
-            abort_unless(Storage::disk('local')->exists($file->path), 404);
-            $token = bin2hex(random_bytes(32));
-            $expires = now()->addHour();
-            DB::table('tipa_links')->where('tipa_file_id', $file->id)->where('expires_at', '<=', now())->delete();
-            DB::table('tipa_links')->insert([
-                'tipa_file_id' => $file->id, 'token_hash' => hash('sha256', $token), 'expires_at' => $expires,
-            ]);
-            $this->audit($request, $application, $tipa, 'application.tipa_link_created');
-
-            return response()->json([
-                'url' => route('tipa.download', ['token' => $token]),
-                'expires_at' => $expires->setTimezone('Asia/Shanghai')->toDateTimeString(),
-            ], 201)->header('Cache-Control', 'private, no-store');
-        });
+        return app(TipaLinkIssuer::class)->issue($request, $application, $tipa);
     }
 
     public function destroy(Request $request, string $adminPath, Application $application, string $tipa): JsonResponse

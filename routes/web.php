@@ -64,6 +64,9 @@ Route::prefix($agentPath)->name('agent.')->group(function (): void {
         Route::get('/tools/freeze', [AgentPortalController::class, 'freeze'])->name('tools.freeze');
         Route::get('/tools/unfreeze', [AgentPortalController::class, 'unfreeze'])->name('tools.unfreeze');
         Route::get('/tools/unbind', [AgentPortalController::class, 'unbind'])->name('tools.unbind');
+        Route::get('/tipa', [AgentPortalController::class, 'tipa'])->name('tipa.index');
+        Route::post('/tipa/{application}/{tipa}/links', [AgentPortalController::class, 'issueTipa'])
+            ->whereUlid('tipa')->middleware('throttle:30,1')->name('tipa.issue');
         Route::get('/finance', [AgentPortalController::class, 'finance'])->name('finance');
         Route::post('/logout', [AgentAuthController::class, 'logout'])->name('logout');
     });

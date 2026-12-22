@@ -7,6 +7,7 @@ export const purchaseTotal = (price, quantity) => Number.isSafeInteger(price) &&
 export function readAgent(root) {
     const login = root.hasAttribute('data-agent-login');
     const source = root.querySelector('.agent-main') || root;
+    const tipa = JSON.parse(source.querySelector('[data-agent-tipa]')?.textContent || 'null');
     const purchaseForm = root.querySelector('[data-agent-purchase-form]');
     const loginForm = root.querySelector('.agent-login-form');
     const form = purchaseForm || loginForm;
@@ -23,7 +24,8 @@ export function readAgent(root) {
         navigation: [...root.querySelectorAll('.agent-nav > a')].map(link => ({ label: text(link, 'span'), href: link.href, active: link.classList.contains('is-active') })),
         logout: formData(root.querySelector('.agent-account-menu form')),
         errors: readErrors(root), success: root.dataset.success || '',
-        kind: login ? 'login' : purchaseForm ? 'purchase' : table ? 'table' : 'dashboard',
+        tipa,
+        kind: login ? 'login' : tipa ? 'tipa' : purchaseForm ? 'purchase' : table ? 'table' : 'dashboard',
         announcement: text(source, '.agent-announcement-panel > div'),
         metrics: [...source.querySelectorAll('.agent-metric-card')].map(card => ({ label: text(card, 'header strong'), value: Number(text(card, 'b').replaceAll(',', '')), unit: text(card, 'small'), money: card.classList.contains('is-balance') })),
         form: form ? { ...formData(form), controls, prices, captcha: text(form, '.agent-captcha-code'), submit: text(form, 'button[type="submit"]') } : null,

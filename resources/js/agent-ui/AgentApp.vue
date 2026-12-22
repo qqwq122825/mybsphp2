@@ -8,6 +8,7 @@ import ServerContent from '../admin-ui/ServerContent';
 import { formValues } from '../admin-ui/read-software';
 import { csvCell, submissionFields } from '../admin-ui/read-list';
 import { copyText, submitForm } from '../admin-ui/forms';
+import AgentTipa from './AgentTipa.vue';
 import { purchaseTotal } from './read-agent';
 
 const props = defineProps({ page: Object, preview: Boolean });
@@ -17,7 +18,7 @@ const updateMedia = event => { mobile.value = event.matches; };
 media.addEventListener('change', updateMedia);
 onBeforeUnmount(() => media.removeEventListener('change', updateMedia));
 const collapsed = ref(false);
-const icons = [DataBoard, Tickets, Search, CreditCard, Wallet];
+const icons = [DataBoard, Tickets, Search, CreditCard, Download, Wallet];
 const activeNav = computed(() => props.page.navigation.find(item => item.active)?.href || '');
 const model = ref(formValues(props.page.form?.controls || []));
 const errors = ref({ ...props.page.errors });
@@ -119,6 +120,7 @@ function width(column) { if (mobile.value && column.label === '卡号') return 1
                         <el-tabs v-if="!page.login && mobile" :model-value="activeNav" @tab-change="navigate"><el-tab-pane v-for="item in page.navigation" :key="item.href" :label="item.label" :name="item.href" /></el-tabs>
                         <el-alert v-if="page.success" :title="page.success" type="success" show-icon />
                         <el-alert v-if="Object.keys(page.errors).length" title="请检查输入" :description="Object.values(page.errors).flat().join('；')" type="error" show-icon :closable="false" />
+                        <agent-tipa v-if="page.tipa" :data="page.tipa" :csrf="page.csrf" :preview="preview" />
                         <template v-if="page.kind === 'dashboard'">
                             <el-card shadow="never"><template #header><el-text tag="b" size="large">代理公告</el-text></template><el-text>{{ page.announcement }}</el-text></el-card>
                             <el-row :gutter="16"><el-col v-for="metric in page.metrics" :key="metric.label" :xs="12" :sm="8" :lg="6" style="margin-bottom:16px"><el-card shadow="never"><el-statistic :title="metric.label" :value="metric.value" :precision="metric.money ? 2 : 0"><template #suffix><el-text size="small" type="info">{{ metric.unit }}</el-text></template></el-statistic></el-card></el-col></el-row>

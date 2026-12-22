@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Auth\AgentSupportSession;
 use App\Auth\SystemAccessSynchronizer;
 use App\Install\InstallationManager;
 use App\Models\Administrator;
@@ -194,5 +195,99 @@ class TipaManagerTest extends TestCase
         $url = $this->issue($this->upload());
         $this->software->delete();
         $this->get($url)->assertGone()->assertContent('该链接已不可用');
+    }
+
+    private function distributor(bool $all = false): Administrator
+    {
+        $agent = Administrator::query()->create([
+            'username' => 'agent-'.Str::random(6), 'password' => 'fixture', 'role' => 'agent',
+            'status' => 'active', 'agent_all_applications' => $all,
+        ]);
+        $agent->roles()->attach(Role::query()->where('code', 'agent')->sole());
+        $agent->agentApplications()->sync([$this->software->id]);
+
+        return $agent;
+    }
+
+    public function test_agent_can_share_each_authorized_version_but_not_manage_files(): void
+    {
+        $this->get('/agent/tipa')->assertRedirect('/agent/login');
+        $this->login();
+        $older = $this->upload();
+        $newer = $this->upload();
+        $agent = $this->distributor();
+        $this->actingAs($agent, 'agent');
+        $page = $this->get('/agent/tipa')->assertOk()->assertSee('TIPA 下载')->viewData('tipa');
+        $this->assertSame([$newer, $older], collect($page['rows'])->pluck('id')->all());
+        $this->assertCount(1, $page['apps']);
+        $this->assertArrayNotHasKey('path', $page['rows'][0]);
+        $url = $this->postJson($page['rows'][1]['issue'])->assertCreated()->json('url');
+        $this->assertDatabaseHas('audit_logs', [
+            'actor_user_id' => $agent->id, 'actor_role_snapshot' => 'agent',
+            'action' => 'agent.tipa_link_created', 'target_id' => $older,
+        ]);
+        $this->assertDatabaseHas('tipa_links', [
+            'token_hash' => hash('sha256', basename($url)),
+            'tipa_file_id' => DB::table('tipa_files')->where('public_id', $older)->value('id'),
+        ]);
+        $another = $this->postJson($page['rows'][0]['issue'])->assertCreated()->json('url');
+        auth('admin')->logout();
+        $this->post($this->endpoint())->assertRedirect('/admin');
+        $this->delete($this->endpoint().'/'.$older)->assertRedirect('/admin');
+        auth('agent')->logout();
+        $this->get($url)->assertOk();
+        $this->get($url)->assertGone()->assertContent('该链接已不可用');
+        $this->travel(1)->hour();
+        $this->get($another)->assertGone()->assertContent('该链接已不可用');
+    }
+
+    public function test_agent_rechecks_scope_on_every_request_and_versions_are_paginated(): void
+    {
+        $this->login();
+        $id = $this->upload();
+        $other = $this->software('1003');
+        $otherId = $this->postJson($this->endpoint($other), [
+            'file' => UploadedFile::fake()->createWithContent('private.tipa', $this->package()),
+        ])->assertCreated()->json('public_id');
+        $agent = $this->distributor();
+        $this->actingAs($agent, 'agent');
+        $issue = '/agent/tipa/'.$this->software->public_id.'/'.$id.'/links';
+        $otherUrl = '/agent/tipa/'.$other->public_id.'/'.$otherId.'/links';
+        $this->get('/agent/tipa')->assertOk()->assertDontSee('private.tipa')->assertDontSee($other->public_id);
+        $this->get('/agent/tipa?software='.$other->public_id)->assertNotFound();
+        $this->postJson($otherUrl)->assertNotFound();
+        $this->postJson('/agent/tipa/'.$this->software->public_id.'/'.$otherId.'/links')->assertNotFound();
+        $agent->agentApplications()->detach();
+        $this->postJson($issue)->assertNotFound();
+        $this->assertCount(0, $this->get('/agent/tipa')->viewData('tipa')['apps']);
+        $agent->forceFill(['agent_all_applications' => true])->save();
+        $this->get('/agent/tipa?software='.$other->public_id)->assertOk()->assertSee('private.tipa');
+        $other->forceFill(['status' => 'disabled'])->save();
+        $this->postJson($otherUrl)->assertNotFound();
+        $this->assertDatabaseCount('tipa_links', 0);
+        for ($n = 0; $n < 20; $n++) {
+            DB::table('tipa_files')->insert([
+                'application_id' => $this->software->id, 'public_id' => (string) Str::ulid(),
+                'original_name' => 'v'.$n.'.tipa', 'path' => 'demo'.$n, 'size' => 1, 'created_at' => now(),
+            ]);
+        }
+        $second = $this->get('/agent/tipa?software='.$this->software->public_id.'&page=2')->assertOk()->viewData('tipa');
+        $this->assertSame(21, $second['total']);
+        $this->assertSame($id, $second['rows'][0]['id']);
+    }
+
+    public function test_read_only_admin_support_cannot_issue_agent_links(): void
+    {
+        $this->login();
+        $id = $this->upload();
+        $agent = $this->distributor();
+        $this->withSession([AgentSupportSession::KEY => [
+            'actor_id' => auth('admin')->id(), 'agent_id' => $agent->id, 'expires' => now()->addMinutes(5)->timestamp,
+        ]]);
+        $page = $this->get('/agent/tipa')->assertOk()->viewData('tipa');
+        $this->assertTrue($page['readOnly']);
+        $this->assertNull($page['rows'][0]['issue']);
+        $this->postJson('/agent/tipa/'.$this->software->public_id.'/'.$id.'/links')->assertForbidden();
+        $this->assertDatabaseCount('tipa_links', 0);
     }
 }
