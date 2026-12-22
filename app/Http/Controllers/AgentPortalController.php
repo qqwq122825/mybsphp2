@@ -9,6 +9,7 @@ use App\Cards\CardCredentialHasher;
 use App\Cards\CardGenerationService;
 use App\Cards\CardOperationLogger;
 use App\Files\TipaLinkIssuer;
+use App\Files\TipaPackage;
 use App\Install\InstallationManager;
 use App\Models\Administrator;
 use App\Models\AgentTransaction;
@@ -283,7 +284,7 @@ final class AgentPortalController extends Controller
         }
         $readOnly = (bool) $request->attributes->get(AgentSupportSession::ATTRIBUTE);
         $files = $selected ? DB::table('tipa_files')->where('application_id', $selected->id)
-            ->latest('id')->paginate(20, ['public_id', 'original_name', 'size', 'created_at']) : null;
+            ->latest('id')->paginate(20, ['public_id', 'original_name', 'size', 'created_at', 'path']) : null;
 
         return view('agent.tipa', [
             ...$this->layout($agent),
@@ -297,6 +298,7 @@ final class AgentPortalController extends Controller
                 'rows' => $files?->getCollection()->map(fn ($file) => [
                     'id' => $file->public_id,
                     'name' => $file->original_name,
+                    'release' => TipaPackage::storedRelease($file->path),
                     'size' => $file->size,
                     'time' => CarbonImmutable::parse($file->created_at)->setTimezone('Asia/Shanghai')->toDateTimeString(),
                     'issue' => $readOnly ? null : route('agent.tipa.issue', ['application' => $selected, 'tipa' => $file->public_id]),

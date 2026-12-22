@@ -376,7 +376,10 @@
             rows.textContent = listing.rows.length ? '' : '暂无 TIPA 文件';
             for (const item of listing.rows) {
                 const line = document.createElement('p');
-                line.textContent = item.original_name + ' · ' + item.created_at + ' ';
+                const release = item.release
+                    ? '版本 ' + (item.release.version || '—') + ' / Build ' + (item.release.build || '—')
+                    : '版本未识别';
+                line.textContent = item.original_name + ' · ' + release + ' · ' + item.created_at + ' ';
                 const button = (label, action) => {
                     const el = document.createElement('button');
                     el.type = 'button';

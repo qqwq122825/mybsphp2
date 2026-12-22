@@ -70,13 +70,13 @@ class TipaManagerTest extends TestCase
         return '/admin/applications/'.($software ?? $this->software)->public_id.'/tipa';
     }
 
-    private function package(string $entry = 'Payload/Demo.app/Info.plist'): string
+    private function package(string $entry = 'Payload/Demo.app/Info.plist', string $plist = '<plist/>'): string
     {
         $path = tempnam(sys_get_temp_dir(), 'tipa');
         try {
             $zip = new \ZipArchive;
             $zip->open($path, \ZipArchive::OVERWRITE);
-            $zip->addFromString($entry, '<plist/>');
+            $zip->addFromString($entry, $plist);
             $zip->close();
 
             return file_get_contents($path);
@@ -288,6 +288,24 @@ class TipaManagerTest extends TestCase
         $this->assertTrue($page['readOnly']);
         $this->assertNull($page['rows'][0]['issue']);
         $this->postJson('/agent/tipa/'.$this->software->public_id.'/'.$id.'/links')->assertForbidden();
+        $this->assertDatabaseCount('tipa_links', 0);
+    }
+
+    public function test_existing_files_report_embedded_release_in_both_lists_without_exposing_storage(): void
+    {
+        $this->login();
+        $id = $this->upload($this->package(plist: '<plist><dict><key>CFBundleShortVersionString</key><string>1.0.8</string>'
+            .'<key>CFBundleVersion</key><string>9</string></dict></plist>'));
+        DB::table('tipa_files')->where('public_id', $id)->update(['original_name' => 'other-v7.1-b44.tipa']);
+        $this->upload();
+        $this->getJson($this->endpoint())->assertOk()->assertJsonPath('rows.0.release', null)
+            ->assertJsonPath('rows.1.release.version', '1.0.8')->assertJsonPath('rows.1.release.build', '9')
+            ->assertJsonMissingPath('rows.1.path');
+        $this->actingAs($this->distributor(), 'agent');
+        $rows = $this->get('/agent/tipa')->assertOk()->viewData('tipa')['rows'];
+        $this->assertSame(['version' => '1.0.8', 'build' => '9'], $rows[1]['release']);
+        $this->assertNull($rows[0]['release']);
+        $this->assertArrayNotHasKey('path', $rows[1]);
         $this->assertDatabaseCount('tipa_links', 0);
     }
 }

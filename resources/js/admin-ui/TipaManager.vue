@@ -95,6 +95,12 @@ async function remove(row) {
         </div>
         <el-table :data="listing.rows" row-key="public_id" border :empty-text="busy ? '正在加载…' : '暂无 TIPA 文件'">
             <el-table-column prop="original_name" label="文件名" min-width="200" show-overflow-tooltip />
+            <el-table-column label="版本 / Build" min-width="150">
+                <template #default="{ row }">
+                    <span v-if="row.release">{{ row.release.version || '—' }} / {{ row.release.build || '—' }}</span>
+                    <span v-else class="ep-field-help">未识别</span>
+                </template>
+            </el-table-column>
             <el-table-column label="大小" width="115"><template #default="{ row }">{{ (row.size / 1048576).toFixed(2) }} MB</template></el-table-column>
             <el-table-column prop="created_at" label="上传时间（北京时间）" width="194" />
             <el-table-column label="操作" width="210" fixed="right">

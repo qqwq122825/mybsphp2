@@ -21,10 +21,12 @@ final class AdminTipaController extends Controller
     public function index(string $adminPath, Application $application): JsonResponse
     {
         $files = DB::table('tipa_files')->where('application_id', $application->id)
-            ->latest('id')->paginate(20, ['public_id', 'original_name', 'size', 'created_at']);
+            ->latest('id')->paginate(20, ['public_id', 'original_name', 'size', 'created_at', 'path']);
 
         return response()->json([
             'rows' => $files->getCollection()->map(function ($file) {
+                $file->release = TipaPackage::storedRelease($file->path);
+                unset($file->path);
                 $file->created_at = Carbon::parse($file->created_at)->setTimezone('Asia/Shanghai')->toDateTimeString();
 
                 return $file;

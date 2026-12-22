@@ -56,6 +56,8 @@ async function issue(file) {
             <el-alert v-if="error" :title="error" type="error" :closable="false" />
             <div v-for="file in data.rows" :key="file.id" class="version">
                 <div><strong>{{ file.name }}</strong>
+                    <p v-if="file.release">版本 {{ file.release.version || '—' }} · Build {{ file.release.build || '—' }}</p>
+                    <p v-else>版本未识别</p>
                     <p>{{ (file.size / 1048576).toFixed(2) }} MB · {{ file.time }} 上传（北京时间）</p>
                 </div>
                 <el-button v-if="file.issue && !data.readOnly" type="primary" :icon="Link"
