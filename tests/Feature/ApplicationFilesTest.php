@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Applications\ApplicationCredentialService;
-use App\Applications\DailyVerificationCodec;
 use App\Applications\HybridPacketCipher;
 use App\Auth\SystemAccessSynchronizer;
 use App\Files\MachOReleaseMetadata;
@@ -536,17 +535,14 @@ class ApplicationFilesTest extends TestCase
         $this->assertSame('active', ApplicationClientSession::query()->sole()->status);
     }
 
-    public function test_every_clean_heartbeat_releases_three_values_without_request_or_role_flags(): void
+    public function test_every_clean_heartbeat_returns_the_complete_verification_string_without_flags(): void
     {
-        $this->software->forceFill(['payload_value_ciphertext' => '0x16a627b0,0x21ADEC,0x610A0'])->save();
+        $this->software->forceFill(['payload_value_ciphertext' => '0x100,0x200'])->save();
         $this->software->riskPolicy()->create(['enabled' => false, 'security_report_mode' => 'observe']);
         $base = ['api' => 'timeout.lg', 'ih' => '{"cf":0}'];
         $fields = explode('|', $this->securityExchange($base));
         $this->assertSame('5031', $fields[0]);
-        $this->assertSame('runtime-v1', $fields[9]);
-        foreach ([0x16A627B0, 0x21ADEC, 0x610A0] as $index => $value) {
-            $this->assertSame($value, app(DailyVerificationCodec::class)->decryptUInt32($fields[6 + $index]));
-        }
+        $this->assertSame(['0x100,0x200', '', '', 'runtime-string-v1'], array_slice($fields, 6));
         foreach ([
             [], ['runtime_request' => '0'], ['runtime_request' => '1'],
             ['ih' => '{"cm":0}'], ['ih' => '{"cf":false}'],
@@ -554,10 +550,7 @@ class ApplicationFilesTest extends TestCase
         ] as $changes) {
             $fields = explode('|', $this->securityExchange(array_replace($base, $changes)));
             $this->assertSame('5031', $fields[0]);
-            $this->assertSame('runtime-v1', $fields[9]);
-            foreach ([0x16A627B0, 0x21ADEC, 0x610A0] as $index => $value) {
-                $this->assertSame($value, app(DailyVerificationCodec::class)->decryptUInt32($fields[6 + $index]));
-            }
+            $this->assertSame(['0x100,0x200', '', '', 'runtime-string-v1'], array_slice($fields, 6));
         }
         foreach ([
             ['ih' => ''], ['ih' => 'invalid'], ['ih' => '{"cf":null}'],
@@ -577,17 +570,21 @@ class ApplicationFilesTest extends TestCase
         $this->assertSame('security_blocked', ApplicationClientSession::query()->sole()->status);
     }
 
-    public function test_invalid_runtime_config_cannot_partially_release_values(): void
+    public function test_verification_data_is_an_opaque_string_and_empty_config_is_not_released(): void
     {
         $base = ['api' => 'timeout.lg', 'ih' => '{"cf":0}'];
-        foreach (['', '0x0', '0x100000000', '0x1,0x2', '0x1,<bad>,0x3'] as $config) {
+        foreach (['0x1c', '0x100,0x200', '0x1,0x2,0x3', '0', '0x0', '0x100000000',
+            '{"text":"a|b","n":1}', "  中文|hello,%\\\nworld|runtime-string-v1  ", '|', str_repeat('x', 262144)] as $config) {
             $this->software->forceFill(['payload_value_ciphertext' => $config])->save();
+            $fields = explode('|', $this->securityExchange($base));
+            $this->assertSame('5031', $fields[0]);
+            $this->assertSame(['', '', 'runtime-string-v1'], array_slice($fields, -3));
+            $this->assertSame($config, implode('|', array_slice($fields, 6, -3)));
+        }
+        foreach (['', null] as $empty) {
+            $this->software->forceFill(['payload_value_ciphertext' => $empty])->save();
             $this->assertSame(['', '', '', ''], array_slice(explode('|', $this->securityExchange($base)), 6));
         }
-        $this->software->forceFill(['payload_value_ciphertext' => '0x16a627b0'])->save();
-        $fields = explode('|', $this->securityExchange($base));
-        $this->assertSame(0x16A627B0, app(DailyVerificationCodec::class)->decryptUInt32($fields[6]));
-        $this->assertSame(['', '', 'runtime-v1'], array_slice($fields, 7));
     }
 
     private function releaseFixture(string $version = '1.0', string $build = '1'): string

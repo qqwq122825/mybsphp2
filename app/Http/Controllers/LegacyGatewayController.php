@@ -208,7 +208,9 @@ final class LegacyGatewayController extends Controller
                     : '';
                 // 固定位置保持向后兼容：旧客户端只读前 4 项；新客户端
                 // 使用 fields[4] 旋转上报令牌，fields[5] 执行日级动态校验，
-                // fields[6..8] 每次正常心跳自动返回 a1/a2/a3；fields[9] 为标记。
+                // fields[6] is the complete verification string; final three
+                // fields are empty/empty/runtime-string-v1. Preserve any pipes
+                // inside the string by parsing the prefix and suffix separately.
                 $heartbeatFields = [
                     $heartbeat['code'], $heartbeat['handle'], $appsafecode, $heartbeat['server_time'],
                     $heartbeatToken, $dailyCodec->dailySignature(),

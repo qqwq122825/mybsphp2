@@ -27,7 +27,7 @@ final class HeartbeatRuntimeProtocolTest extends TestCase
                 'public_id' => (string) Str::ulid(), 'code' => (string) (9001 + $index),
                 'name' => 'Isolated heartbeat fixture', 'mode' => $mode, 'entitlement_kind' => 'duration',
                 'status' => 'active', 'payload_mode' => 'constant',
-                'payload_value_ciphertext' => '0x100000,0x200000,0x300000',
+                'payload_value_ciphertext' => '0x100,0x200',
                 'bind_device_enabled' => true, 'max_bound_devices' => 1, 'max_concurrent_sessions' => 1,
                 'client_secret_hash' => hash('sha256', $credentials['communication_key_ciphertext']),
                 ...$credentials,
@@ -68,30 +68,22 @@ final class HeartbeatRuntimeProtocolTest extends TestCase
                 $this->assertCount(10, $fields);
                 $this->assertSame(app(DailyVerificationCodec::class)->dailySignature(), $fields[5]);
                 $this->assertMatchesRegularExpression('/^[A-Za-z0-9_-]{43}$/', $fields[4]);
-                $values = array_map(fn ($s) => app(DailyVerificationCodec::class)->decryptUInt32($s), array_slice($fields, 6, 3));
-                $hasRuntime = $fields[9] === 'runtime-v1';
-                if ($hasRuntime) {
-                    $this->assertSame([0x100000, 0x200000, 0x300000], $values);
-                } else {
-                    $this->assertSame(['', '', '', ''], array_slice($fields, 6));
-                }
-                $observed[] = $hasRuntime;
+                $this->assertSame(['0x100,0x200', '', '', 'runtime-string-v1'], array_slice($fields, 6));
+                $observed[] = $fields[9] === 'runtime-string-v1';
             }
             foreach (['missing' => '', 'malformed' => 'invalid', 'unknown' => '{"cf":null}', 'string-zero' => '{"cf":"0"}', 'crc' => '{"cf":1}', 'mixed' => '{"cf":0,"cm":1}', 'tamper' => '{"cf":0,"tm":1}', 'decoy' => '{"cf":0,"dc":1}', 'canary' => '{"cf":0,"c":1}'] as $label => $hint) {
                 $fields = $this->exchange($app, array_replace($request, ['ih' => $hint]));
                 $this->assertSame(['', '', '', ''], array_slice($fields, 6));
             }
-            foreach (['0x0', '0x100000,0x0,0x300000', '0x100000,0x200000', '0x100000000', 'invalid'] as $payload) {
+            foreach (['0x1c', '0x100,0x200', '0x1,0x2,0x3', '0', 'hello', '{"label":"测试|value"}', "  text|a,b%\\\nline|runtime-string-v1  "] as $payload) {
                 $app->forceFill(['payload_value_ciphertext' => $payload])->save();
                 $fields = $this->exchange($app, $request);
-                $this->assertSame(['', '', '', ''], array_slice($fields, 6));
+                $this->assertSame(['', '', 'runtime-string-v1'], array_slice($fields, -3));
+                $this->assertSame($payload, implode('|', array_slice($fields, 6, -3)));
             }
-            $app->forceFill(['payload_value_ciphertext' => '0x100000'])->save();
-            $single = $this->exchange($app, $request);
-            if ($single[9] === 'runtime-v1') {
-                $this->assertSame(0x100000, app(DailyVerificationCodec::class)->decryptUInt32($single[6]));
-                $this->assertSame(['', ''], array_slice($single, 7, 2));
-            }
+            $app->forceFill(['payload_value_ciphertext' => ''])->save();
+            $this->assertSame(['', '', '', ''], array_slice($this->exchange($app, $request), 6));
+            $app->forceFill(['payload_value_ciphertext' => '0x1c'])->save();
             $fields = $this->exchange($app, array_replace($request, ['key' => 'WRONG-DEVICE']));
             $this->assertSame('5026', $fields[0]);
             $this->assertSame(['', '', ''], array_slice($fields, 6, 3));

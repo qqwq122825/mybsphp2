@@ -6,7 +6,7 @@ use App\Models\Application;
 
 final class HeartbeatRuntimePayload
 {
-    /** @return list<string> a1, a2, a3, protocol marker; never partial on invalid config */
+    /** @return list<string> complete verification string, two reserved slots, protocol marker */
     public function fields(Application $application, string $rawHint): array
     {
         $empty = ['', '', '', ''];
@@ -20,18 +20,14 @@ final class HeartbeatRuntimePayload
         if ($crcFlags === [] || array_filter($crcFlags, static fn (mixed $value): bool => ! in_array($value, [0, false], true))) {
             return $empty;
         }
-        $parts = array_map('trim', explode(',', trim($application->verificationData())));
-        if (! in_array(count($parts), [1, 3], true)) {
+        $payload = $application->verificationData();
+        if ($payload === '') {
             return $empty;
         }
-        $encoded = [];
-        foreach ($parts as $part) {
-            if (! preg_match('/\A0x[0-9a-fA-F]{1,8}\z/', $part) || hexdec(substr($part, 2)) === 0) {
-                return $empty;
-            }
-            $encoded[] = app(DailyVerificationCodec::class)->encodePayload($part);
-        }
 
-        return [...array_pad($encoded, 3, ''), 'runtime-v1'];
+        // Opaque application text: no trimming, splitting, numeric conversion or
+        // secondary encoding. The gateway still authenticates/encrypts the reply.
+        // A distinct marker prevents old numeric decoders from treating it as a1.
+        return [$payload, '', '', 'runtime-string-v1'];
     }
 }

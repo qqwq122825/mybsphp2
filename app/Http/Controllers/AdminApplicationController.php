@@ -247,7 +247,7 @@ final class AdminApplicationController extends Controller
             actorRole: $administrator->role,
         ), $request);
 
-        return back()->with('success', '软件配置已保存，验证数据将作为 a[2] 返回。');
+        return back()->with('success', '软件配置已保存，验证数据将在正常心跳中以完整字符串返回。');
     }
 
     public function toggle(

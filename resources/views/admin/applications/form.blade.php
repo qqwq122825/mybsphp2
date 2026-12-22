@@ -94,7 +94,7 @@
                 <div>
                     <span>SOFTWARE SETTINGS</span>
                     <h1>软件配置</h1>
-                    <p>软件代号 {{ $application->code }}，验证数据将作为客户端返回数组的 a[2]。</p>
+                    <p>软件代号 {{ $application->code }}，正常心跳将返回已保存的完整验证字符串，客户端自行解析。</p>
                 </div>
             </header>
 
@@ -261,13 +261,13 @@
             </section>
 
             <section class="dashboard-panel form-panel form-panel-wide verification-panel">
-                <header><div><span>VERIFICATION DATA</span><h2>验证数据</h2></div><em>a[2]</em></header>
+                <header><div><span>VERIFICATION DATA</span><h2>验证数据</h2></div><em>字符串</em></header>
                 <div class="panel-body software-basic-rows verification-basic-rows">
                     <label class="software-basic-row software-basic-row-textarea verification-data-field">
                         <strong>验证数据</strong>
                         <textarea name="verification_data" rows="9" maxlength="262144"
-                                  placeholder="例如 0x100000，也可以填写地址、文本、JSON 或其他业务数据；不需要时留空。">{{ old('verification_data', $application->verificationData()) }}</textarea>
-                        <small>登录或激活成功时原样写入客户端返回数组 a[2]</small>
+                                  placeholder="例如 0x1c 或 0x100,0x200，也可填写文本、JSON；客户端拿到完整字符串后自行解析。">{{ old('verification_data', $application->verificationData()) }}</textarea>
+                        <small>登录不返回；正常心跳以完整字符串下发，不拆分、不二次编码（外层加密保留）。</small>
                     </label>
                 </div>
             </section>
