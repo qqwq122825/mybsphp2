@@ -5,6 +5,7 @@ import { ArrowLeft, Check, DocumentCopy } from '@element-plus/icons-vue';
 import zhCn from 'element-plus/es/locale/lang/zh-cn';
 import FormFields from './FormFields.vue';
 import ProxyLink from './ProxyLink.vue';
+import FileManager from './FileManager.vue';
 import PeerPresenceTable from './PeerPresenceTable.vue';
 import { formSubmission, formValues } from './read-software';
 import { copyText, submitForm } from './forms';
@@ -42,6 +43,7 @@ async function save() {
                             <proxy-link v-if="page.proxy" :page="page.proxy" :preview="preview" />
                             <el-alert v-else title="联动配置未加载" description="请更新前端构建资源并刷新页面；若仍未显示，请检查软件配置接口返回内容。" type="warning" :closable="false" />
                         </template>
+                        <file-manager v-if="tab.name === 'files' && page.files" :page="page.files" :preview="preview" />
                         <section v-for="(group, groupIndex) in page.groups.filter(group => group.tab === tab.name)" :key="groupIndex" class="ep-config-section">
                             <h3>{{ group.title }}</h3>
                             <div v-if="group.connections.length" class="ep-connection-list">
@@ -54,7 +56,7 @@ async function save() {
                         <peer-presence-table v-if="tab.name === 'entertainment' && activeTab === 'entertainment' && page.peerPresence && String(model.peer_display_enabled) === '1'" :page="page.peerPresence" :preview="preview" />
                     </el-tab-pane>
                 </el-tabs>
-                <div v-show="activeTab !== 'proxy'" class="ep-settings-footer"><span class="ep-field-help">{{ page.submitHelp }}</span><el-button type="primary" native-type="submit" :icon="Check" :loading="busy">{{ page.submitLabel }}</el-button></div>
+                <div v-show="!['proxy', 'files'].includes(activeTab)" class="ep-settings-footer"><span class="ep-field-help">{{ page.submitHelp }}</span><el-button type="primary" native-type="submit" :icon="Check" :loading="busy">{{ page.submitLabel }}</el-button></div>
             </el-form>
         </el-card>
     </el-config-provider>

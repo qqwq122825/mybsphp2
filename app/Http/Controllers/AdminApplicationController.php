@@ -131,6 +131,7 @@ final class AdminApplicationController extends Controller
             'application' => $application,
             'serverAddress' => $this->credentials->serverAddress($application),
             'objectiveCMacros' => $this->credentials->objectiveCMacros($application),
+            'applicationFiles' => AdminApplicationFileController::page($adminPath, $application),
             'proxyLink' => ProxyLink::query()->where('application_id', $application->id)->first(),
             'peerPresence' => $this->peerPresenceData($adminPath, $application, max(1, request()->integer('peer_page', 1))),
         ]);

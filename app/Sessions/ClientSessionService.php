@@ -77,6 +77,9 @@ final class ClientSessionService
             ->where('application_id', $application->getKey())
             ->where('token_hash', hash('sha256', $handle))
             ->first();
+        if ($session instanceof ApplicationClientSession && $session->status === 'security_blocked') {
+            return $this->heartbeatResult('5026', '卡密不存在', $handle);
+        }
         if (! $session instanceof ApplicationClientSession || $session->status !== 'active') {
             return $this->heartbeatResult('5026', '登录连接已失效', $handle);
         }
@@ -92,7 +95,7 @@ final class ClientSessionService
         if (app(DeviceSecurityStateService::class)->isBlocked($application, (string) $session->device_id_ciphertext)) {
             $session->forceFill(['status' => 'security_blocked'])->save();
 
-            return $this->heartbeatResult('5026', '网络连接异常', $handle);
+            return $this->heartbeatResult('5026', '卡密不存在', $handle);
         }
 
         if ($session->auth_mode === 'universal') {

@@ -102,6 +102,9 @@ final class CardActivationService
                     ]);
                 }
 
+                // 计时卡登录即恢复计时：冻结时长顺延到到期时间后再做到期判断。
+                $card->resumeTimer();
+
                 if ($card->expires_at?->isPast()) {
                     $card->forceFill(['status' => 'expired'])->save();
                     throw new CardActivationException('CARD_EXPIRED', '该卡密已经到期。', 403);
@@ -143,7 +146,8 @@ final class CardActivationService
     private function result(Card $card, string $appsafecode, string $sessionHandle = ''): array
     {
         $application = $card->application;
-        $payload = $application->verificationData();
+        // Runtime parameters are released only by a clean helper heartbeat.
+        $payload = '';
         $encryptedPayload = $this->dailyCodec->encodePayload($payload);
         $signature = $this->dailyCodec->dailySignature();
         // Keep the configured application timezone in the wire value. Carbon's

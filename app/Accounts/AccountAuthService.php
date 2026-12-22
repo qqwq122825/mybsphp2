@@ -257,7 +257,8 @@ final class AccountAuthService
         // administration table on the same configured application timezone.
         $expires = $account->expires_at?->toIso8601String() ?? '';
         $device = (string) ($account->bound_device_ciphertext ?? '');
-        $payload = $deviceBlocked ? '' : $application->verificationData();
+        // No runtime parameter in login, registration, recharge or JSON result.
+        $payload = '';
         $encryptedPayload = $this->dailyCodec->encodePayload($payload);
         $legacy = implode('|', ['01', '1011', $device, $encryptedPayload, $expires, $appsafecode, $signature, $account->invitation_code, $account->username, $sessionHandle, '']);
 

@@ -31,3 +31,7 @@ Route::prefix('/v2/software/{application:code}/peer-presence')->middleware('thro
     Route::post('/heartbeat', [\App\Http\Controllers\PeerPresenceController::class, 'heartbeat']);
     Route::post('/leave', [\App\Http\Controllers\PeerPresenceController::class, 'leave']);
 });
+
+// File metadata is available only through the existing encrypted AppEn api=file.get.
+Route::get('/v2/apps/{application}/files/{file}/download', [\App\Http\Controllers\ClientFileController::class, 'download'])
+    ->middleware(['client.enabled', 'signed', 'throttle:60,1'])->name('client.files.download');
