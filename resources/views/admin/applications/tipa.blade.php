@@ -7,7 +7,7 @@
 <script type="application/json" data-tipa-config>@json($tipaConfig)</script>
 <section class="dashboard-panel form-panel form-panel-wide" data-tipa-native>
     <header><h2>TIPA 管理</h2><em>仅当前软件</em></header>
-    <p>每条链接仅可下载一次，生成 1 小时后失效。拿到链接的人无需登录，请仅发给收件人。</p>
+    <p>链接未使用时生成 1 小时后失效；首次下载后 30 秒内可重复下载，重复点击不续期。拿到链接的人无需登录，请仅发给收件人。</p>
     <label>选择 .tipa 文件（最大 100 MB）<input type="file" accept=".tipa"></label>
     <button type="button" class="button button-primary" data-upload>上传 TIPA</button>
     <p role="status"></p>

@@ -75,8 +75,8 @@ async function remove(row) {
 
 <template>
     <section class="tipa-manager" aria-label="TIPA 管理" :aria-busy="busy">
-        <el-alert title="每条链接只能下载一次，生成 1 小时后失效" type="info" :closable="false" show-icon
-                  description="拿到链接的人无需登录。开始下载即消耗链接，中断后需重新生成。请勿提前打开测试。" />
+        <el-alert title="首次下载后 30 秒内可重试，重复下载不续期" type="info" :closable="false" show-icon
+                  description="链接未使用时生成 1 小时后失效；首次有效下载请求开启固定 30 秒窗口，窗口内可重复下载，超时需重新生成。拿到链接的人无需登录，请仅发给收件人。" />
         <div class="tipa-actions">
             <el-upload v-model:file-list="selected" accept=".tipa" :auto-upload="false" :limit="1"
                        :disabled="busy || preview" :on-exceed="() => ElMessage.warning('请先移除已选文件')">
@@ -88,7 +88,7 @@ async function remove(row) {
         <el-alert v-if="error" :title="error" type="error" :closable="false" />
         <div v-if="link" class="tipa-link" role="status">
             <strong>{{ link.name }}</strong>
-            <span>最晚有效至 {{ link.expires_at }}（北京时间），请及时复制。</span>
+            <span>首次下载前有效至 {{ link.expires_at }}（北京时间）；开始下载后仅 30 秒可重试。</span>
             <el-input :model-value="link.url" readonly aria-label="一次性下载链接" @focus="$event.target.select()">
                 <template #append><el-button :icon="DocumentCopy" @click="copyText(link.url)">复制链接</el-button></template>
             </el-input>

@@ -390,7 +390,7 @@
                 };
                 button('生成一次性链接', async () => {
                     const link = await send('/' + item.public_id + '/links', 'POST');
-                    result.querySelector('span').textContent = item.original_name + ' · 最晚有效至 ' + link.expires_at + '（北京时间），请复制：';
+                    result.querySelector('span').textContent = item.original_name + ' · 首次下载前有效至 ' + link.expires_at + '（北京时间）；开始下载后仅 30 秒可重试，请复制：';
                     const input = result.querySelector('input');
                     input.value = link.url;
                     result.hidden = false;

@@ -45,7 +45,7 @@ async function issue(file) {
         <el-empty v-if="!data.apps.length" description="暂无可分发的 TIPA 文件" />
         <template v-else>
             <el-alert title="每位用户请单独生成一条链接" type="info" :closable="false" show-icon
-                      description="链接生成后 1 小时内有效，首次下载即失效。请直接复制发给用户，不要提前打开。" />
+                      description="链接未使用时生成 1 小时后失效；首次下载后 30 秒内可重复下载，重复点击不续期。请仅复制发给收件人。" />
             <div class="software">
                 <span>选择软件</span>
                 <el-select :model-value="data.selected" filterable aria-label="选择软件" :disabled="!!pending || preview"
@@ -70,7 +70,7 @@ async function issue(file) {
         <el-dialog :model-value="!!result" title="一次性下载链接" width="min(92vw, 500px)" append-to-body @close="result = null">
             <template v-if="result">
                 <strong style="overflow-wrap:anywhere">{{ result.name }}</strong>
-                <p>最晚有效至 {{ result.expires }}（北京时间）</p>
+                <p>首次下载前有效至 {{ result.expires }}（北京时间）；开始下载后仅 30 秒可重试。</p>
                 <el-input :model-value="result.url" readonly aria-label="一次性下载链接" @focus="$event.target.select()" />
                 <el-button type="primary" style="width:100%;margin-top:16px" :icon="DocumentCopy" @click="copyText(result.url)">复制链接</el-button>
             </template>

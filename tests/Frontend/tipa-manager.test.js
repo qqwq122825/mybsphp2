@@ -46,3 +46,17 @@ test('native fallback lazily lists packages and shows the link without fetching 
     assert.equal(document.querySelector('[data-result] input').value, 'https://example.test/api/tipa/example');
     assert.match(document.querySelector('[data-result]').textContent, /11:10/);
 });
+
+
+test('TIPA hints describe a fixed first-download retry window, not immediate invalidation', () => {
+    const admin = readFileSync(new URL('../../resources/js/admin-ui/TipaManager.vue', import.meta.url), 'utf8');
+    const agent = readFileSync(new URL('../../resources/js/agent-ui/AgentTipa.vue', import.meta.url), 'utf8');
+    const native = readFileSync(new URL('../../resources/views/admin/applications/tipa.blade.php', import.meta.url), 'utf8');
+    for (const text of [admin, agent, native]) {
+        assert.match(text, /30 秒/);
+        assert.match(text, /不续期/);
+        assert.doesNotMatch(text, /只能下载一次|仅可下载一次|首次下载即失效|中断后需重新生成/);
+    }
+    assert.match(admin, /首次下载前有效至/);
+    assert.match(agent, /首次下载前有效至/);
+});

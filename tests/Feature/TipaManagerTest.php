@@ -143,7 +143,7 @@ class TipaManagerTest extends TestCase
         $this->assertSame([], Storage::disk('local')->allFiles());
     }
 
-    public function test_guest_first_get_only_and_exact_expiry(): void
+    public function test_guest_retry_window_crosses_initial_expiry_and_ends_at_exact_thirty_seconds(): void
     {
         $this->freezeSecond();
         $this->login();
@@ -166,11 +166,23 @@ class TipaManagerTest extends TestCase
         $this->assertTrue($response->headers->hasCacheControlDirective('no-store'));
         $this->assertTrue($response->headers->hasCacheControlDirective('private'));
         $this->assertSame($bytes, file_get_contents($response->baseResponse->getFile()->getPathname()));
-        $this->get($url)->assertGone()->assertContent('该链接已不可用');
+        $started = DB::table('tipa_links')->where('token_hash', hash('sha256', basename($url)))->first();
+        $this->assertSame(now()->toDateTimeString(), $started->used_at);
+        $this->assertSame(now()->addSeconds(30)->toDateTimeString(), $started->expires_at);
+        $this->get($url)->assertOk();
         $this->get($second)->assertOk();
         $this->travel(1)->second();
         $this->get($unused)->assertGone()->assertContent('该链接已不可用');
         $this->assertDatabaseHas('tipa_links', ['token_hash' => hash('sha256', basename($unused)), 'used_at' => null]);
+        $this->get($url)->assertOk();
+        $this->travel(28)->seconds();
+        $this->get($url)->assertOk();
+        $retry = DB::table('tipa_links')->where('token_hash', hash('sha256', basename($url)))->first();
+        $this->assertSame($started->used_at, $retry->used_at);
+        $this->assertSame($started->expires_at, $retry->expires_at);
+        $this->travel(1)->second();
+        $this->get($url)->assertGone()->assertContent('该链接已不可用');
+        $this->get($second)->assertGone()->assertContent('该链接已不可用');
     }
 
     public function test_deleting_file_revokes_every_link_and_removes_bytes(): void
@@ -193,8 +205,122 @@ class TipaManagerTest extends TestCase
     {
         $this->login();
         $url = $this->issue($this->upload());
+        $this->get($url)->assertOk();
         $this->software->delete();
         $this->get($url)->assertGone()->assertContent('该链接已不可用');
+    }
+
+    public function test_non_download_probes_neither_start_nor_extend_retry_window(): void
+    {
+        $this->freezeSecond();
+        $this->login();
+        $url = $this->issue($this->upload());
+        $hash = hash('sha256', basename($url));
+        $unused = DB::table('tipa_links')->where('token_hash', $hash)->first();
+        $this->call('HEAD', $url)->assertStatus(405);
+        $this->get($url, ['Range' => 'bytes=0-9'])->assertStatus(416);
+        $this->get($url, ['Purpose' => 'prefetch'])->assertNoContent();
+        $this->assertDatabaseHas('tipa_links', ['token_hash' => $hash, 'used_at' => null, 'expires_at' => $unused->expires_at]);
+        $this->get($url)->assertOk();
+        $started = DB::table('tipa_links')->where('token_hash', $hash)->first();
+        $this->travel(20)->seconds();
+        $this->call('HEAD', $url)->assertStatus(405);
+        $this->get($url, ['Range' => 'bytes=0-9'])->assertStatus(416);
+        $this->get($url, ['Sec-Purpose' => 'prefetch'])->assertNoContent();
+        $this->assertDatabaseHas('tipa_links', ['token_hash' => $hash, 'used_at' => $started->used_at, 'expires_at' => $started->expires_at]);
+        $this->travel(10)->seconds();
+        $this->get($url)->assertGone();
+    }
+
+    public function test_retries_do_not_slide_the_deadline_and_zero_second_retries_are_allowed(): void
+    {
+        $this->freezeSecond();
+        $this->login();
+        $url = $this->issue($this->upload());
+        $hash = hash('sha256', basename($url));
+        $this->get($url)->assertOk();
+        $first = DB::table('tipa_links')->where('token_hash', $hash)->first();
+        $this->get($url)->assertOk();
+        $this->travel(10)->seconds();
+        $this->get($url)->assertOk();
+        $this->travel(19)->seconds();
+        $this->get($url)->assertOk();
+        $this->assertDatabaseHas('tipa_links', ['token_hash' => $hash, 'used_at' => $first->used_at, 'expires_at' => $first->expires_at]);
+        $this->travel(1)->second();
+        $this->get($url)->assertGone();
+        $this->travel(1)->second();
+        $this->get($url)->assertGone();
+    }
+
+    public function test_another_first_get_winning_the_atomic_claim_does_not_reset_its_window(): void
+    {
+        $this->freezeSecond();
+        $this->login();
+        $url = $this->issue($this->upload());
+        $hash = hash('sha256', basename($url));
+        $firstAt = now()->toDateTimeString();
+        $deadline = now()->addSeconds(30)->toDateTimeString();
+        $interleaved = false;
+        DB::listen(function ($query) use (&$interleaved, $hash, $firstAt, $deadline): void {
+            if (! $interleaved && str_contains(strtolower($query->sql), 'select')
+                && str_contains($query->sql, 'tipa_links') && str_contains(strtolower($query->sql), 'join')) {
+                $interleaved = true;
+                // Deterministic interleaving: another request claims after our
+                // initial SELECT but before our conditional first-claim UPDATE.
+                DB::table('tipa_links')->where('token_hash', $hash)->update(['used_at' => $firstAt, 'expires_at' => $deadline]);
+                $this->travel(20)->seconds();
+            }
+        });
+        $this->get($url)->assertOk();
+        $this->assertTrue($interleaved);
+        $this->assertDatabaseHas('tipa_links', ['token_hash' => $hash, 'used_at' => $firstAt, 'expires_at' => $deadline]);
+        $this->travel(10)->seconds();
+        $this->get($url)->assertGone();
+    }
+
+    public function test_issuing_another_link_keeps_an_active_window_past_its_original_deadline(): void
+    {
+        $this->freezeSecond();
+        $this->login();
+        $id = $this->upload();
+        $url = $this->issue($id);
+        $this->travel(3599)->seconds();
+        $this->get($url)->assertOk();
+        $first = DB::table('tipa_links')->where('token_hash', hash('sha256', basename($url)))->first();
+        $this->travel(1)->second();
+        $another = $this->issue($id); // issuer cleanup must not delete the active window
+        $this->get($url)->assertOk();
+        $this->assertDatabaseHas('tipa_links', ['token_hash' => hash('sha256', basename($url)), 'used_at' => $first->used_at, 'expires_at' => $first->expires_at]);
+        $this->travel(29)->seconds();
+        $this->get($url)->assertGone();
+        $this->get($another)->assertOk();
+    }
+
+    public function test_old_used_link_is_not_reopened_by_its_future_original_expiry(): void
+    {
+        $this->freezeSecond();
+        $this->login();
+        $url = $this->issue($this->upload());
+        DB::table('tipa_links')->where('token_hash', hash('sha256', basename($url)))
+            ->update(['used_at' => now()->subSeconds(30)]);
+        $this->get($url)->assertGone();
+    }
+
+    public function test_missing_file_does_not_start_a_window_and_deleted_file_revokes_it(): void
+    {
+        $this->freezeSecond();
+        $this->login();
+        $id = $this->upload();
+        $url = $this->issue($id);
+        $file = DB::table('tipa_files')->where('public_id', $id)->first();
+        $bytes = Storage::disk('local')->get($file->path);
+        Storage::disk('local')->delete($file->path);
+        $this->get($url)->assertGone();
+        $this->assertDatabaseHas('tipa_links', ['token_hash' => hash('sha256', basename($url)), 'used_at' => null]);
+        Storage::disk('local')->put($file->path, $bytes);
+        $this->get($url)->assertOk();
+        $this->deleteJson($this->endpoint().'/'.$id)->assertOk();
+        $this->get($url)->assertGone();
     }
 
     private function distributor(bool $all = false): Administrator
@@ -236,6 +362,8 @@ class TipaManagerTest extends TestCase
         $this->delete($this->endpoint().'/'.$older)->assertRedirect('/admin');
         auth('agent')->logout();
         $this->get($url)->assertOk();
+        $this->get($url)->assertOk();
+        $this->travel(30)->seconds();
         $this->get($url)->assertGone()->assertContent('该链接已不可用');
         $this->travel(1)->hour();
         $this->get($another)->assertGone()->assertContent('该链接已不可用');

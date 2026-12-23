@@ -10,6 +10,8 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class TipaDownloadController extends Controller
 {
+    private const RETRY_SECONDS = 30;
+
     public function __invoke(Request $request, string $token): Response
     {
         $headers = [
@@ -26,10 +28,14 @@ final class TipaDownloadController extends Controller
             return response('', 204, $headers);
         }
 
-        $link = DB::table('tipa_links')->where('token_hash', hash('sha256', $token))->whereNull('used_at');
+        $now = now();
+        $retryCutoff = $now->copy()->subSeconds(self::RETRY_SECONDS);
+        $link = DB::table('tipa_links')->where('token_hash', hash('sha256', $token));
         $file = (clone $link)->join('tipa_files', 'tipa_files.id', '=', 'tipa_links.tipa_file_id')
             ->join('applications', 'applications.id', '=', 'tipa_files.application_id')
-            ->whereNull('applications.deleted_at')->where('tipa_links.expires_at', '>', now())
+            ->whereNull('applications.deleted_at')->where('tipa_links.expires_at', '>', $now)
+            ->where(static fn ($query) => $query->whereNull('tipa_links.used_at')
+                ->orWhere('tipa_links.used_at', '>', $retryCutoff))
             ->first(['tipa_files.path', 'tipa_files.original_name']);
         $disk = Storage::disk('local');
         $gone = response('该链接已不可用', 410, $headers);
@@ -41,10 +47,18 @@ final class TipaDownloadController extends Controller
             $headers + ['Content-Type' => 'application/octet-stream'], false);
         $download->setContentDisposition('attachment', $file->original_name, 'download.tipa');
 
-        // A conditional write, not the preceding read, decides which request wins.
+        // Only the first accepted GET fixes the retry deadline. Concurrent or
+        // later GETs may reuse that window, but must never restart its clock.
         $now = now();
-        if ($link->where('expires_at', '>', $now)->update(['used_at' => $now]) !== 1) {
-            return $gone;
+        $claimed = (clone $link)->whereNull('used_at')->where('expires_at', '>', $now)
+            ->update(['used_at' => $now, 'expires_at' => $now->copy()->addSeconds(self::RETRY_SECONDS)]);
+        if ($claimed !== 1) {
+            $retryIsValid = (clone $link)->whereNotNull('used_at')
+                ->where('used_at', '>', $now->copy()->subSeconds(self::RETRY_SECONDS))
+                ->where('expires_at', '>', $now)->exists();
+            if (! $retryIsValid) {
+                return $gone;
+            }
         }
 
         return $download;
