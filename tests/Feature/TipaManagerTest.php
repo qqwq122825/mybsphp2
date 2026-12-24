@@ -158,7 +158,7 @@ class TipaManagerTest extends TestCase
         auth('admin')->logout();
         $this->assertGuest('admin');
         $this->call('HEAD', $url)->assertStatus(405);
-        $this->get($url, ['Range' => 'bytes=0-9'])->assertStatus(416);
+        $this->get($url, ['Range' => 'bytes=999999999-'])->assertStatus(416);
         $this->get($url, ['Sec-Purpose' => 'prefetch'])->assertNoContent();
         $this->travel(3599)->seconds();
         $response = $this->get($url)->assertOk()->assertDownload('download.tipa');
@@ -218,17 +218,44 @@ class TipaManagerTest extends TestCase
         $hash = hash('sha256', basename($url));
         $unused = DB::table('tipa_links')->where('token_hash', $hash)->first();
         $this->call('HEAD', $url)->assertStatus(405);
-        $this->get($url, ['Range' => 'bytes=0-9'])->assertStatus(416);
+        $this->get($url, ['Range' => 'bytes=999999999-'])->assertStatus(416);
         $this->get($url, ['Purpose' => 'prefetch'])->assertNoContent();
         $this->assertDatabaseHas('tipa_links', ['token_hash' => $hash, 'used_at' => null, 'expires_at' => $unused->expires_at]);
         $this->get($url)->assertOk();
         $started = DB::table('tipa_links')->where('token_hash', $hash)->first();
         $this->travel(20)->seconds();
         $this->call('HEAD', $url)->assertStatus(405);
-        $this->get($url, ['Range' => 'bytes=0-9'])->assertStatus(416);
+        $this->get($url, ['Range' => 'bytes=999999999-'])->assertStatus(416);
         $this->get($url, ['Sec-Purpose' => 'prefetch'])->assertNoContent();
         $this->assertDatabaseHas('tipa_links', ['token_hash' => $hash, 'used_at' => $started->used_at, 'expires_at' => $started->expires_at]);
         $this->travel(10)->seconds();
+        $this->get($url)->assertGone();
+    }
+
+    public function test_valid_ranges_serve_exact_bytes_and_share_the_fixed_retry_deadline(): void
+    {
+        $this->freezeSecond();
+        $this->login();
+        $bytes = $this->package();
+        $url = $this->issue($this->upload($bytes));
+        $hash = hash('sha256', basename($url));
+        foreach (['bytes=0-9' => substr($bytes, 0, 10), 'bytes=10-' => substr($bytes, 10), 'bytes=-10' => substr($bytes, -10)] as $range => $expected) {
+            $response = $this->get($url, ['Range' => $range])->assertStatus(206)
+                ->assertHeader('Accept-Ranges', 'bytes')->assertHeader('Content-Length', (string) strlen($expected));
+            ob_start();
+            $response->baseResponse->sendContent();
+            $this->assertSame($expected, ob_get_clean());
+        }
+        $this->get($url, ['Range' => 'bytes=999999999-', 'If-Range' => '"old-download"'])->assertOk();
+        $started = DB::table('tipa_links')->where('token_hash', $hash)->first();
+        $this->assertNotNull($started->used_at);
+        $this->assertSame(now()->addSeconds(30)->toDateTimeString(), $started->expires_at);
+        $this->travel(29)->seconds();
+        $this->get($url, ['Range' => 'bytes=10-19'])->assertStatus(206)
+            ->assertHeader('Content-Range', 'bytes 10-19/'.strlen($bytes));
+        $this->assertDatabaseHas('tipa_links', ['token_hash' => $hash, 'used_at' => $started->used_at, 'expires_at' => $started->expires_at]);
+        $this->travel(1)->second();
+        $this->get($url, ['Range' => 'bytes=0-'])->assertGone();
         $this->get($url)->assertGone();
     }
 

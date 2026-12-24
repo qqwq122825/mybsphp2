@@ -21,9 +21,6 @@ final class TipaDownloadController extends Controller
         if (! $request->isMethod('GET')) {
             return response('', 405, $headers + ['Allow' => 'GET']);
         }
-        if ($request->hasHeader('Range')) {
-            return response('一次性下载不支持断点续传。', 416, $headers);
-        }
         if (str_contains($request->header('Sec-Purpose', '').$request->header('Purpose', ''), 'prefetch')) {
             return response('', 204, $headers);
         }
@@ -46,6 +43,22 @@ final class TipaDownloadController extends Controller
         $download = new BinaryFileResponse($disk->path($file->path), 200,
             $headers + ['Content-Type' => 'application/octet-stream'], false);
         $download->setContentDisposition('attachment', $file->original_name, 'download.tipa');
+        // Let the framework serve valid byte ranges. Unsatisfiable requests
+        // must not consume the first-download window.
+        $size = $download->getFile()->getSize();
+        $range = $request->header('Range', '');
+        $ifRange = $request->header('If-Range');
+        $rangeApplies = $ifRange === null || $ifRange === $download->getEtag()
+            || $ifRange === $download->getLastModified()?->format('D, d M Y H:i:s').' GMT';
+        if ($rangeApplies && preg_match('/^bytes=(\d+)-(\d*)$/D', $range, $bounds)
+            && ((float) $bounds[1] >= $size
+                || ($bounds[2] !== '' && (float) $bounds[1] > (float) $bounds[2]))) {
+            return response('', 416, $headers + ['Content-Range' => 'bytes */'.$size]);
+        }
+        $download->prepare($request);
+        if ($download->getStatusCode() === 416) {
+            return $download;
+        }
 
         // Only the first accepted GET fixes the retry deadline. Concurrent or
         // later GETs may reuse that window, but must never restart its clock.
